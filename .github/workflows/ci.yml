@@ -44,6 +44,11 @@ jobs:
         working-directory: showcase/tauri/sidecar
         run: npm test
 
+      - name: Test the JARVIS model pipeline
+        if: runner.os == 'Linux'
+        working-directory: ${{ github.workspace }}
+        run: python3 -m unittest discover -s model -v
+
       - name: Check the workflows' inline node scripts
         if: runner.os == 'Linux'
         working-directory: ${{ github.workspace }}

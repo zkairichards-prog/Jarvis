@@ -4,6 +4,10 @@ This copy uses Roamies' Tauri desktop app and Node sidecar. New profiles start w
 
 **Emergency stop** cancels queued chat requests, requests cancellation of the current chat, stops background agents, and pauses scheduled jobs across restarts. Work already submitted to an external service can still finish. **Resume schedules** re-enables scheduled jobs and can run overdue jobs.
 
+### Local AI model
+
+The [JARVIS model workspace](model/README.md) contains a Windows Ollama setup, a LoRA training pipeline, a multimodal benchmark, and a gated model release command.
+
 ### Windows development build
 
 From this branch, use Git Bash on Windows with the build prerequisites in the [build instructions](#get-started). Run:
