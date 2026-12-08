@@ -1548,7 +1548,9 @@ case "front":
     if let b = app.bundleIdentifier { o["bundle"] = b }
     let ax = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(ax, 0.25)
-    var title = wins.first { $0.pid == pid }?.title ?? ""
+    let frontWindow = wins.first { $0.pid == pid }
+    if let id = frontWindow?.id { o["window"] = id }
+    var title = frontWindow?.title ?? ""
     if let w = attr(ax, kAXFocusedWindowAttribute) {
         let win = w as! AXUIElement
         if let t = str(win, kAXTitleAttribute) { title = t }

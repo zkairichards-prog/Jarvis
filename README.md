@@ -18,6 +18,10 @@ npx playwright-core install chromium --only-shell
 
 Browser tools are for public pages. They use a fresh profile with JavaScript disabled, and support link navigation and reading. Account sign-in, form filling, and submissions are outside this browser mode. Pages that depend on JavaScript to display their content may appear empty.
 
+### Formative
+
+On Windows or macOS, ask JARVIS to open your Formative assignment in your regular browser. Sign in using your school's method and keep the assignment in front. JARVIS can read the page and request approval to fill a reviewed text answer or press the visible Submit button. These controls need app actions enabled and browser accessibility available. The background browser remains available for public research.
+
 ### Local AI model
 
 The [JARVIS model workspace](model/README.md) contains a Windows Ollama setup, a LoRA training pipeline, a multimodal benchmark, and a gated model release command.

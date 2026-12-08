@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { createFormativeTool } from './formative.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
@@ -1344,6 +1345,20 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       execute: async () => focus.stop(),
     }] : []),
   ];
+
+  if (CAN_RUN && (process.platform === 'darwin' || process.platform === 'win32')) {
+    tools.push(createFormativeTool({
+      open: (url) => tools.find((tool) => tool.name === 'open').execute({ target: url }),
+      front: frontNow, read: readWindow, ask, isYes, allowActions,
+      act: async (target, steps) => {
+        const window = Number(target.slice('window:'.length));
+        if (!Number.isSafeInteger(window) || window <= 0) throw new Error('Formative window ID is unavailable.');
+        agentChangesScreen();
+        const result = await hands('act', JSON.stringify({ window, steps }));
+        return `Action result: ${(result.done ?? []).join(', ')}\n${await readWindow(target)}`;
+      },
+    }));
+  }
 
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
   async function whereNow() {
