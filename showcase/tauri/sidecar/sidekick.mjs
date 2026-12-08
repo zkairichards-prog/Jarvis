@@ -136,7 +136,7 @@ const DEFAULTS = {
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: 'classic', introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: 'jarvis', introDone: false,
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
   keepReplies: false, // replies, and the card, stay on screen until clicked away or Esc (#213)
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
@@ -691,7 +691,7 @@ tools.push({
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 const agents = createAgents({
-  fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
+  fork, ui: (msg) => { ui(msg); panel(); }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
@@ -1052,11 +1052,12 @@ function makeAgent(cc) {
 let credsBaseUrl;
 
 // One run at a time: a new request waits for (or interrupts) the current one. Folding waits until none is left.
-let queued = 0;
+let queued = 0, requestGeneration = 0;
 function enqueue(text, { interrupt = false, image = null, note = '', byVoice = false, listenAfter = false, news = null } = {}) {
   if (interrupt && busy) interruptQuietly('new request');
+  const generation = requestGeneration;
   queued++;
-  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter)).catch((e) => console.error('prompt', e))
+  running = running.then(() => prompt(text, image, note, byVoice, news, listenAfter, generation)).catch((e) => console.error('prompt', e))
     .finally(() => { if (--queued === 0) maybeCompact(); });
   return running;
 }
@@ -1501,7 +1502,8 @@ const desk = newsDesk({
 const stir = desk.stir;
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
-async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
+async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, generation = requestGeneration) {
+  if (generation !== requestGeneration) return;
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
   nextMessageLearn(turnWords);
@@ -1512,6 +1514,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
+  if (generation !== requestGeneration) return;
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
   if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
@@ -2385,6 +2388,8 @@ function panelState() {
     usageHistory: usage.history(14),
     usageTotals: { week: usage.total(7), month: usage.total(30) },
     facts: listFacts().slice().reverse().map((f) => ({ id: f.id, text: f.text })),
+    tasks: agents.snapshots().sort((a, b) => Number(!!b.ask || b.live) - Number(!!a.ask || a.live) || b.started - a.started).slice(0, 25),
+    schedulesPaused: !!config.schedulesPaused,
     jobs: listJobs().map(jobRow),
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
@@ -2560,6 +2565,36 @@ async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
   else if (id === 'stop') { endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'emergency_stop') {
+    requestGeneration++;
+    retryNext = null;
+    barAsk?.abort();
+    agents.emergencyStop();
+    config.schedulesPaused = true;
+    const saved = saveConfig();
+    scheduleJobs();
+    await onMenu('stop', via);
+    await saved;
+    menu();
+    panelNote('Stop requested. Scheduled jobs are paused.');
+  }
+  else if (id === 'resume_schedules') {
+    config.schedulesPaused = false;
+    await saveConfig();
+    scheduleJobs();
+    menu();
+  }
+  else if (/^task:(allow|deny):a[a-z0-9]{1,3}:[a-f\d-]{36}$/.test(id)) {
+    const [, action, agentId, token] = id.split(':');
+    if (!agents.answerApproval(agentId, token, action === 'allow')) panelNote('This approval is no longer pending.', true);
+    panel();
+  }
+  else if (/^task:(stop|folder):a[a-z0-9]{1,3}$/.test(id)) {
+    const [, action, agentId] = id.split(':');
+    if (action === 'stop') agents.stop(agentId);
+    else await agents.openFolder(agentId);
+    panel();
+  }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();
@@ -3148,6 +3183,10 @@ scheduleReminders();
 async function runJob(j, { now = false } = {}) {
   if (!j) throw new Error('No such scheduled job.');
   await agents.loaded;
+  if (config.schedulesPaused) {
+    if (now) throw new Error('Resume scheduled jobs first.');
+    return null;
+  }
   const prev = j.lastAgentId ? agents.get(j.lastAgentId) : null;
   if (prev && (prev.state === 'working' || prev.state === 'waiting')) {
     if (now) throw new Error(`Its last run (${prev.id}) is still going.`);
@@ -3174,13 +3213,14 @@ function jobRow(j) {
   return { id: j.id, title: j.title, paused: !!j.paused, next: j.paused ? 'Paused' : j.due != null ? fmtWhen(j.due) : 'No next run', repeat: j.repeat ? repeatLabel(j.repeat) : '', last, bad: !!j.lastError || a?.state === 'failed' };
 }
 async function jobTick() {
-  if (onboarding) return;
+  if (onboarding || config.schedulesPaused) return;
   for (const j of await takeDueJobs()) await runJob(j);
 }
 // Like the reminders: sleeps until the next job is due, capped at a minute so sleep and clock changes are noticed.
 let jobTimer = null;
 function scheduleJobs() {
   clearTimeout(jobTimer);
+  if (config.schedulesPaused) return;
   const next = nextJobDue();
   const wait = next == null ? 60_000 : Math.max(250, Math.min(next - Date.now(), 60_000));
   jobTimer = setTimeout(async () => {

@@ -401,6 +401,28 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(fs.readFileSync(path.join(desk, 'card 2.txt'), 'utf8'), 'made');
   assert.ok(await mgr.openFile(g.id, path.join(desk, 'card 2.txt')), 'its delivered copy opens too');
   await assert.rejects(mgr.start({ type: 'maker', title: 'x', brief: 'x', deliver_to: '~/.ssh' }), /Can't deliver/);
+  // An emergency stop covers live and pending launches without disabling future manual work.
+  const active = await mgr.start({ type: 'maker', title: 'Active work', brief: 'Make a card.' });
+  const activeChild = children.at(-1);
+  activeChild.emit('message', { t: 'ask', id: 'approval', question: 'Allow this action?' });
+  const snapshot = mgr.snapshots().find((task) => task.id === active.id);
+  assert.equal(snapshot.state, 'waiting');
+  assert.ok(snapshot.approval);
+  assert.equal(mgr.answerApproval(active.id, 'stale', true), false);
+  assert.equal(mgr.answerApproval(active.id, snapshot.approval, false), true);
+  activeChild.emit('message', { t: 'ask', id: 'next-approval', question: 'Allow another action?' });
+  assert.equal(mgr.answerApproval(active.id, snapshot.approval, true), false);
+  const childCount = children.length;
+  const pending = mgr.start({ type: 'maker', title: 'Pending launch', brief: 'Make a card.' });
+  mgr.emergencyStop();
+  assert.equal(mgr.answer(active.id, true), false);
+  assert.equal(mgr.snapshots().find((task) => task.id === active.id).approval, null);
+  assert.deepEqual(activeChild.signals, ['SIGTERM']);
+  await assert.rejects(pending, /launch cancelled by emergency stop/);
+  assert.equal(children.length, childCount);
+  await until(() => mgr.get(active.id).state === 'stopped');
+  assert.equal(mgr.get(active.id).reason, 'Emergency stop');
+
   // Next launch: one still marked working was cut off when Roamies closed.
   const live = await mgr.start({ type: 'maker', title: 'Cut off', brief: 'x' });
   mgr.stopAll();

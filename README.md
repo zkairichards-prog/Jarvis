@@ -1,3 +1,24 @@
+## JARVIS development branch
+
+This copy uses Roamies' Tauri desktop app and Node sidecar. New profiles start with the JARVIS persona. Open the panel's Home page to see active and recent background tasks, review approval requests, stop individual tasks, and open their output folders.
+
+**Emergency stop** cancels queued chat requests, requests cancellation of the current chat, stops background agents, and pauses scheduled jobs across restarts. Work already submitted to an external service can still finish. **Resume schedules** re-enables scheduled jobs and can run overdue jobs.
+
+### Windows development build
+
+From this branch, use Git Bash on Windows with the build prerequisites in the [build instructions](#get-started). Run:
+
+```bash
+cd showcase/tauri
+./build.sh dev
+```
+
+The development build retains the Roamies application identity, data locations, and model sign-in. Use the Model page to sign in or connect a local provider.
+
+### Verification status
+
+The sidecar tests cover task state after restart, approval binding, and emergency cancellation of running and pending agents. Live Windows desktop, voice, and account-connected email flows still require end-to-end testing. The branch does not yet include the requested dedicated Gmail and Outlook setup, Playwright service, or SQLite migration.
+
 <p align="center">
   <img src="showcase/tauri/src-tauri/icons/128x128@2x.png" width="128" alt="Roamies icon">
 </p>

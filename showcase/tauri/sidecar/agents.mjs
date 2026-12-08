@@ -2,6 +2,7 @@
 // (agentrun.mjs) while the chat carries on. Each one works in its own folder under ~/Roamies/Agents, shows as a row
 // in the overlay's corner (roamies/agent-home.js), and ends with a short result: one line and the files it made.
 // Pure helpers first (tested in test/agents.test.mjs), then the manager and the chat's tools.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -250,6 +251,7 @@ const exists = (p) => fs.promises.stat(p).then(() => true, () => false);
 export function createAgents({ fork, ui, config, root, userName = 'The user', runner, safety, home = os.homedir(), log = () => {}, now = () => Date.now() }) {
   const dirOf = path.join(root, 'Agents'), launchAt = now();
   const agents = new Map(), procs = new Map();
+  let launchGeneration = 0;
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
     id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
@@ -293,6 +295,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const actionsOff = 'File edits and commands are switched off, and agents need them. Tell the user to turn on "Allow File Edits & Commands" if they want one.';
 
   async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false } = {}) {
+    const generation = launchGeneration;
     await loaded;
     // A specialist from the crew: its type, its role in front of the brief, and the model picked for it.
     const inherited = !subagent && cont ? agents.get(String(cont))?.sub : null; // a continued run stays with its specialist (if still on the crew)
@@ -366,6 +369,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const content = images.length ? [{ type: 'text', text }, ...images] : text;
     await saveState(a);
     agents.set(a.id, a);
+    if (generation !== launchGeneration) {
+      Object.assign(a, { state: 'stopped', reason: 'Emergency stop', ended: now(), workFrom: null });
+      await record(a);
+      throw new Error('Agent launch cancelled by emergency stop.');
+    }
     spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
@@ -385,7 +393,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   }
 
   function onMessage(a, p, m) {
-    if (!m || typeof m !== 'object') return;
+    if (!m || typeof m !== 'object' || p.stopping) return;
     p.beat = now();
     if (m.t === 'tick') p.event = now();
     else if (m.t === 'tool') { p.event = now(); a.tool = GLYPH[m.name] ?? null; update(a); }
@@ -399,7 +407,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
     } else if (m.t === 'ask') {
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
-      a.state = 'waiting'; a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
+      a.state = 'waiting'; a.told = false; a.ask = { id: m.id, token: randomUUID(), question: one(m.question, 300) };
       tell('ask', a); saveState(a);
     } else if (m.t === 'ask_cancel') { if (a.ask?.id === m.id) resume(a); }
     else if (m.t === 'creds') {
@@ -484,7 +492,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   function answer(id, allow) {
     const a = agents.get(String(id)), p = procs.get(String(id));
-    if (!a?.ask || !p) return false;
+    if (!a?.ask || !p || p.stopping) return false;
     p.child.send({ t: 'reply', id: a.ask.id, value: !!allow });
     resume(a);
     return true;
@@ -587,6 +595,17 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,
+    snapshots: () => [...agents.values()].map((a) => ({
+      ...pub(a), approval: procs.get(a.id)?.stopping ? null : a.ask?.token ?? null,
+    })),
+    answerApproval: (id, token, allow) => {
+      const a = agents.get(id);
+      return !!a?.ask && a.ask.token === token && answer(id, allow);
+    },
+    emergencyStop: () => {
+      launchGeneration++;
+      for (const id of procs.keys()) stop(id, { reason: 'Emergency stop' });
+    },
     news: () => agentNews([...agents.values()], { launchAt }),
     markTold: (ids) => { for (const id of ids ?? []) { const a = agents.get(String(id)); if (a && a.told === false) { a.told = true; saveState(a); } } },
     liveText: () => liveAgentsText([...agents.values()], { now: now(), userName }),

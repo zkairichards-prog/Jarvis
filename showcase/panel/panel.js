@@ -372,10 +372,32 @@
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
+          btn('Emergency stop', () => act('emergency_stop'), { k: 'emergency_stop' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
+      taskGroup(),
       state.recentActivity === false ? null : recentList(),
       usageGroup(),
     ].flat();
+  }
+  function taskGroup() {
+    const tasks = state.tasks ?? [];
+    const labels = { working: 'Running', waiting: 'Waiting for approval', done: 'Completed', failed: 'Failed', stopped: 'Stopped' };
+    return group('Background tasks', null, null,
+      state.schedulesPaused ? el('div', { className: 'setting' },
+        el('span', {}, 'Scheduled jobs paused', el('small', {}, 'Overdue jobs can run after you resume.')),
+        btn('Resume schedules', () => act('resume_schedules'), { k: 'resume_schedules' })) : null,
+      tasks.length ? el('ul', { className: 'list', 'aria-label': 'Background tasks' }, tasks.map((task) => {
+        const active = task.state === 'working' || task.state === 'waiting';
+        return el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto' }, task.title,
+            el('small', {}, labels[task.state] ?? task.state),
+            el('small', { className: 'wrap', textContent: task.ask?.question ?? task.result?.outcome ?? task.reason ?? task.step })),
+          el('span', { className: 'row-btns' },
+            task.approval ? link('Deny', () => act(`task:deny:${task.id}:${task.approval}`), { k: `deny:${task.id}` }) : null,
+            task.approval ? armed('Allow', 'Confirm', `allow:${task.approval}`, `task:allow:${task.id}:${task.approval}`, `Allow action for ${task.title}`) : null,
+            active ? link('Stop', () => act(`task:stop:${task.id}`), { k: `stop:${task.id}` })
+              : link('Open folder', () => act(`task:folder:${task.id}`), { k: `folder:${task.id}` })));
+      })) : el('p', { className: 'empty', textContent: 'No background tasks yet.' }));
   }
   // Tokens used over time: today's input, output and cache hits, the last week as bars, and the 7- and 30-day
   // totals. From usage.jsonl in the data folder, which only ever holds counts and timings.
