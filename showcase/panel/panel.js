@@ -1037,7 +1037,8 @@
   // Work an agent does at set times. They're made by asking (schedule_job); here they're run, paused or removed.
   function jobGroup() {
     const jobs = state.jobs ?? [];
-    return group('Scheduled jobs', 'Work an agent does for you at set times. Ask me to schedule one.', jobs.length || null,
+    return group('Scheduled jobs', 'Tasks a background agent runs when due.', jobs.length || null,
+      btn('Queue a task', () => act('queue_job', true), { k: 'queue_job' }),
       jobs.length ? el('ul', { className: 'list', 'aria-label': 'Scheduled jobs' }, jobs.map((j) => el('li', { className: 'item mem' },
         el('span', { className: 'text', dir: 'auto', title: j.title }, j.title,
           el('small', { textContent: `${j.next}${j.repeat ? ` · ↻ ${j.repeat}` : ''}` }),

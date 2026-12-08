@@ -13,6 +13,9 @@ import { withRole } from './subagents.mjs';
 
 // ~/Roamies (datadir.mjs): one visible folder, so no macOS privacy prompt; ROAMIES_DATA_DIR moves it for tests.
 export const agentsRoot = roamiesRoot;
+export class AgentCapacityError extends Error {}
+export class AgentLaunchStoppedError extends Error {}
+
 export const AGENT_TYPES = ['maker', 'researcher', 'organizer'];
 // What it hands back: files when something was asked to be made, a written answer (to the chat) otherwise.
 export const RETURNS = ['files', 'answer'];
@@ -307,11 +310,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (!AGENT_TYPES.includes(type)) throw new Error(`type must be one of ${AGENT_TYPES.join(', ')}.`);
     if (returns != null && !RETURNS.includes(returns)) throw new Error(`returns must be one of ${RETURNS.join(', ')}.`);
     if (!String(brief ?? '').trim()) throw new Error('The brief is empty: say everything the agent needs, it sees none of this conversation.');
-    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot } : modelName ? String(modelName) : undefined); // a model they named for it, else the usual
+    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot } : modelName ? String(modelName) : undefined, { scheduled }); // a model they named for it, else the usual
     // What they said this turn, verbatim (sidekick.mjs); a scheduled run belongs to no turn.
     const words = scheduled ? '' : String(config.userWords?.() ?? '').trim();
     const cap = md.provider === 'local' ? LIMITS.local : LIMITS.running, busy = running().length;
-    if (busy >= cap) throw new Error(`${busy} agent${busy === 1 ? ' is' : 's are'} already working, and ${cap} at once is the most${md.provider === 'local' ? ' on a local model' : ''}. Tell ${userName}: they can stop one (or wait for one to finish) and ask again.`);
+    if (busy >= cap) throw new AgentCapacityError(`${busy} agent${busy === 1 ? ' is' : 's are'} already working, and ${cap} at once is the most${md.provider === 'local' ? ' on a local model' : ''}. Tell ${userName}: they can stop one (or wait for one to finish) and ask again.`);
     let to = null;
     if (deliverTo) {
       to = path.resolve(String(deliverTo).replace(/^~(?=$|\/|\\)/, home));
@@ -372,7 +375,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (generation !== launchGeneration) {
       Object.assign(a, { state: 'stopped', reason: 'Emergency stop', ended: now(), workFrom: null });
       await record(a);
-      throw new Error('Agent launch cancelled by emergency stop.');
+      throw new AgentLaunchStoppedError('Agent launch cancelled by emergency stop.');
     }
     spawn(a, { t: 'start', agent: { id: a.id, type: a.type, dir: a.dir, deliverTo: a.deliverTo, returns: a.returns, userName, allow: config.allowActions(), maxTurns: LIMITS.turns, connections: config.connections?.names() ?? [] }, model: md, content });
     tell('launch', a);

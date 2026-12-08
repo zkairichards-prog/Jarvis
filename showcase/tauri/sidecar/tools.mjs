@@ -1251,7 +1251,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     },
     ...(jobs ? [{
       name: 'schedule_job',
-      description: `Have a background agent do work at a set time, once or repeating ("every weekday at 8, sum up the tech news", "tomorrow at 9, check flight prices to Rome"). Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work and you pass on its report. title: 2 to 5 words. brief: complete and specific (it sees none of this conversation). due, repeat: as in remember_commitment (no repeat for a one-off). type, returns, subagent: as in send_agent (a researcher returning an answer suits most checks and summaries).`,
+      description: `Queue work for a background agent, once or repeating ("every weekday at 8, sum up the tech news", "tomorrow at 9, check flight prices to Rome"). Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work and you pass on its report. title: 2 to 5 words. brief: complete and specific (it sees none of this conversation). due: "now" to queue it for the next available worker, or a time as in remember_commitment. Omit repeat for a one-off. Only queue work the user requested. type, returns, subagent: as in send_agent (a researcher returning an answer suits most checks and summaries).`,
       parameters: z.object({
         title: z.string().min(1).max(60), brief: z.string().min(1).max(8000), due: z.string().max(40), repeat: z.string().max(60).optional(),
         type: z.enum(['maker', 'researcher', 'organizer']).optional(), returns: z.enum(['files', 'answer']).optional(), subagent: z.string().max(40).optional(),
@@ -1259,6 +1259,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       execute: async (args) => {
         const j = await addJob(args);
         jobs.changed(j);
+        if (args.due === 'now' && !j.repeat) return `Queued ${j.id} "${j.title}" in Abilities → Routines. It can start when schedules, app actions, a model, and a worker are available.`;
         return `Scheduled ${j.id} "${j.title}": first run ${fmtWhen(j.due)}${j.repeat ? `, then ${repeatLabel(j.repeat)}` : ''}. It shows on the Abilities page's Routines tab.${allowActions() ? '' : ' Agents need "Allow File Edits & Commands", which is off: tell them it won\'t run until they turn it on.'}`;
       },
     }, {

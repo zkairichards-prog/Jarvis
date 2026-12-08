@@ -72,6 +72,22 @@ assert.match(J.jobBrief(J.getJob(daily.id), 'Ken'), /scheduled job Ken set up \(
 assert.equal((await J.removeJob(once.id)).id, once.id);
 assert.equal(J.getJob(once.id), null);
 assert.equal(await J.updateJob('nope', { paused: true }), null);
+// Dispatch leaves other due jobs on disk and can put an unstarted claim back.
+const first = await J.addJob({ title: 'First queued', brief: 'Read the public report.', due: 'now' }, now);
+const second = await J.addJob({ title: 'Second queued', brief: 'Compare the public summaries.', due: now + 1 }, now);
+const claimedAt = now + 2;
+const [claimed] = await J.takeDueJobs(claimedAt, { limit: 1 });
+assert.equal(claimed.id, first.id);
+assert.equal(J.getJob(first.id).due, null);
+assert.equal(J.getJob(second.id).due, now + 1);
+assert.equal(await J.deferJob(claimed, claimedAt), true);
+const [eligible] = await J.takeDueJobs(claimedAt, { limit: 1, eligible: (j) => j.id !== first.id });
+assert.equal(eligible.id, second.id);
+assert.equal(J.getJob(first.id).due, now);
+await J.updateJob(second.id, { due: now + 5000 }, now);
+assert.equal(await J.deferJob(eligible, claimedAt), false);
+assert.equal(J.getJob(second.id).due, now + 5000);
+
 await flushWrites();
 assert.ok(fs.existsSync(path.join(DIR, 'jobs.json')), 'saved next to memory.json');
 console.log('jobs ok');

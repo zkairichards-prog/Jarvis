@@ -23,8 +23,8 @@ const find = (id) => load().jobs.find((j) => j.id === String(id));
 
 // due: a time parseDue reads, or ms. Unreadable or missing → an Error that says how to write it.
 function dueOf(due, now) {
-  const ms = typeof due === 'number' ? due : parseDue(due, now);
-  if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use "in 10m", YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
+  const ms = due === 'now' ? now : typeof due === 'number' ? due : parseDue(due, now);
+  if (ms !== null && !Number.isFinite(ms)) throw new Error(`Couldn't read the time "${due}". Use "in 10m", YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
   if (ms == null) throw new Error('A job needs due: the first time it should run.');
   return ms;
 }
@@ -94,10 +94,10 @@ export function nextJobDue() {
   return t.length ? Math.min(...t) : null;
 }
 
-/** The jobs whose time has come. A repeating one moves on to its next time after `now` (runs missed meanwhile are
- *  skipped, so there's one catch-up run, never a stack of them); a one-off is left with no next time. */
-export async function takeDueJobs(now = Date.now()) {
-  const due = load().jobs.filter((j) => !j.paused && j.due != null && j.due <= now);
+/** Claim due jobs before launching them, so restarting cannot replay a claimed run. */
+export async function takeDueJobs(now = Date.now(), { limit = Infinity, eligible = () => true } = {}) {
+  const due = load().jobs.filter((j) => !j.paused && j.due != null && j.due <= now && eligible(j))
+    .sort((a, b) => a.due - b.due || a.createdAt - b.createdAt).slice(0, limit);
   if (!due.length) return [];
   const fired = due.map(copy);
   for (const j of due) {
@@ -106,6 +106,17 @@ export async function takeDueJobs(now = Date.now()) {
   }
   await save();
   return fired;
+}
+
+/** Restore a claim when launch never occurred. Preserve changes made while it was being dispatched. */
+export async function deferJob(claimed, now) {
+  const j = find(claimed.id);
+  const r = claimed.repeat ? parseRepeat(claimed.repeat) : null;
+  const claimedNext = r ? nextOccurrence(r.rule, claimed.repeatFrom ?? claimed.due, now) : null;
+  if (!j || j.due !== claimedNext || j.repeat !== claimed.repeat || j.repeatFrom !== claimed.repeatFrom) return false;
+  j.due = claimed.due;
+  await save();
+  return true;
 }
 
 /** A run started (agentId) or couldn't (error). Doesn't touch the schedule: "run now" leaves the next time as it was. */

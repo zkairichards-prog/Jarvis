@@ -4,6 +4,12 @@ This copy uses Roamies' Tauri desktop app and Node sidecar. New profiles start w
 
 **Emergency stop** cancels queued chat requests, requests cancellation of the current chat, stops background agents, and pauses scheduled jobs across restarts. Work already submitted to an external service can still finish. **Resume schedules** re-enables scheduled jobs and can run overdue jobs.
 
+### Automatic scheduled tasks
+
+Ask JARVIS to queue a background task now, schedule it for later, or run it on a recurring schedule. The app keeps due jobs on disk and runs them in order while JARVIS is open with a model configured and app actions enabled. The Routines panel shows overdue jobs as **Queued**. When all worker slots are busy, queued jobs wait for capacity. Emergency stop pauses dispatch until you resume schedules.
+
+For example, ask “Every weekday at 7 p.m., have a background agent find three official study resources for my AP Chemistry unit and summarize them with links.”
+
 ### Background browser
 
 Background workers can open public HTML pages, follow numbered links, and continue reading long pages. Start with a request like “Ask a background agent to read this public page and summarize it.” Each worker uses a separate headless browser and closes it at the end of the task.
