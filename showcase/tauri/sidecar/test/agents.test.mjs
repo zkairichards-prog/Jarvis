@@ -118,7 +118,7 @@ for (const type of AGENT_TYPES) {
 }
 assert.match(agentSystem('organizer', { dir: '/x' }), /one yes for all of it/);
 // Research goes through the web tools, which need no yes, never through curl in run_command, which does.
-for (const type of AGENT_TYPES) assert.match(agentSystem(type, { dir: '/x' }), /web_search[^\n]*web_fetch \(offset continues a long page\); never curl or wget/);
+for (const type of AGENT_TYPES) assert.match(agentSystem(type, { dir: '/x' }), /web_search[^\n]*browser_open[^\n]*browser_follow[^\n]*browser_read[^\n]*web_fetch[^\n]*never curl or wget/);
 assert.ok(!/files\/notes\.md/.test(agentSystem('researcher', { dir: '/x' })), 'a researcher answers by default');
 assert.match(agentSystem('researcher', { dir: '/x', returns: 'files' }), /files\/notes\.md/);
 assert.match(agentSystem('researcher', { dir: '/x', userName: 'Ken' }), /Ken wants an answer, not a file[^\n]*use files\/ only if the brief asks for a file/);

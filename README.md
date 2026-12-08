@@ -4,6 +4,20 @@ This copy uses Roamies' Tauri desktop app and Node sidecar. New profiles start w
 
 **Emergency stop** cancels queued chat requests, requests cancellation of the current chat, stops background agents, and pauses scheduled jobs across restarts. Work already submitted to an external service can still finish. **Resume schedules** re-enables scheduled jobs and can run overdue jobs.
 
+### Background browser
+
+Background workers can open public HTML pages, follow numbered links, and continue reading long pages. Start with a request like “Ask a background agent to read this public page and summarize it.” Each worker uses a separate headless browser and closes it at the end of the task.
+
+Workers can use an installed Edge, Chrome, or Linux Chromium. To install the Playwright browser from a source checkout, run:
+
+```bash
+cd showcase/tauri/sidecar
+npm ci
+npx playwright-core install chromium --only-shell
+```
+
+Browser tools are for public pages. They use a fresh profile with JavaScript disabled, and support link navigation and reading. Account sign-in, form filling, and submissions are outside this browser mode. Pages that depend on JavaScript to display their content may appear empty.
+
 ### Local AI model
 
 The [JARVIS model workspace](model/README.md) contains a Windows Ollama setup, a LoRA training pipeline, a multimodal benchmark, and a gated model release command.

@@ -14,6 +14,7 @@ import { createTools } from './tools.mjs';
 import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
+import { createAgentBrowser } from './agent-browser.mjs';
 import { checkMcpCall } from './safety.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
@@ -90,7 +91,6 @@ function connectionTools(a, ask) {
 async function run({ agent: a, model: md, content }) {
   allow = a.allow !== false;
   route = md.route === 'claude-code' ? 'claude-code' : 'api';
-  let result = null;
   const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
   const { tools: all } = createTools({
     allowActions: () => allow, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
@@ -104,7 +104,15 @@ async function run({ agent: a, model: md, content }) {
       return c?.apiKey ? { apiKey: c.apiKey, baseUrl: md.baseUrl } : null;
     },
   });
+  const browser = createAgentBrowser({ allowed: () => allow });
+  const outcome = await runWithBrowser(a, md, content, all, ask, browser).finally(() => browser.close().catch(() => {}));
+  end(outcome.ok, outcome.error);
+}
+
+async function runWithBrowser(a, md, content, all, ask, browser) {
+  let result = null;
   const tools = [
+    ...browser.tools,
     ...toolsFor(a.type, all),
     ...connectionTools(a, ask),
     {
@@ -163,6 +171,6 @@ async function run({ agent: a, model: md, content }) {
   // Claude Code has no mid-run steering: what was said meanwhile is the next turn.
   while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
   if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
-  if (result) return end(true);
-  end(false, outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result');
+  if (result) return { ok: true };
+  return { ok: false, error: outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result' };
 }
