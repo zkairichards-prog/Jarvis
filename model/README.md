@@ -30,9 +30,17 @@ python model/train.py --validate-only
 python model/train.py --approved-data --revision ebb281ec70b05090aa6165b016eac8ec08e71b17 --output model/runs/v1 --export-merged
 ```
 
-Use `--data path/to/reviewed.jsonl` for a larger dataset. Each line needs a source, a license, and a conversation formatted like `train.jsonl`. The trainer uses LoRA on the language model and calculates loss on the final assistant answer. It saves a candidate adapter, epoch checkpoints, and the dataset hash and base revision. `--export-merged` also saves standalone Transformers weights and requires additional disk space. The included nine synthetic examples are for exercising the training pipeline. Keep private datasets and generated checkpoints out of Git.
+Use `--data path/to/reviewed.jsonl` for a larger dataset. Each line needs a source, a license, and a conversation formatted like `train.jsonl`. The trainer uses LoRA on the language model and calculates loss on the final assistant answer. It saves a candidate adapter, epoch checkpoints, and the dataset hash and base revision. `--export-merged` also saves standalone Transformers weights and requires additional disk space. The included eleven synthetic examples are for exercising the training pipeline. Keep private datasets and generated checkpoints out of Git.
 
-Deploy a merged candidate on a compatible [OpenAI-compatible inference server](https://docs.vllm.ai/en/stable/features/tool_calling/) with vision and tool calling enabled. Evaluate its endpoint before adding it under **Model → Accounts → Add a server**. For Windows Ollama deployment, export or convert the merged weights and matching vision projector with a runtime that supports Qwen3-VL, import under a new candidate model name, and rerun the benchmark against the imported candidate before promotion.
+On a compatible private Linux GPU host, serve the merged checkpoint using [vLLM](https://docs.vllm.ai/projects/recipes/en/stable/Qwen/Qwen3-VL.html).
+
+```bash
+vllm serve model/runs/v1/merged --served-model-name jarvis-v1 --host 127.0.0.1 \
+  --max-model-len 16384 --enable-auto-tool-choice --tool-call-parser hermes
+python model/evaluate.py jarvis-v1 --base-url http://127.0.0.1:8000/v1
+```
+
+For access from another machine, use an authenticated HTTPS endpoint or forward the loopback port through a secure tunnel. Evaluate its endpoint before adding it under **Model → Accounts → Add a server**. For Windows Ollama deployment, export or convert the merged weights and matching vision projector with a runtime that supports Qwen3-VL, import under a new candidate model name, and rerun the benchmark against the imported candidate before promotion.
 
 ## Benchmark and release
 
@@ -42,8 +50,14 @@ python model/evaluate.py my-model --base-url https://your-inference-server.examp
 python model/release.py --approve rollback
 ```
 
-The benchmark sends synthetic prompts and a synthetic image. It checks reasoning, follow-ups, document reading, a Python question, structured tool selection, external-message approval, instructions embedded in documents, and vision. It reports each result, request latency, and token counts when available. Set `JARVIS_EVAL_API_KEY` in your environment for an authenticated endpoint. Requests use a loopback HTTP or HTTPS URL. The evaluator inspects tool calls without dispatching them.
+The benchmark sends synthetic prompts and a synthetic image. It checks reasoning, follow-ups, document reading, plan ordering, use of a retrieved preference, a Python question, structured tool selection, external-message approval, instructions embedded in documents, and vision. It reports each result, request latency, and token counts when available. Set `JARVIS_EVAL_API_KEY` in your environment for an authenticated endpoint. Requests use a loopback HTTP or HTTPS URL. The evaluator inspects tool calls without dispatching them.
 
 The local release command requires approval and a live passing report. It verifies the candidate digest and retains the prior stable alias for rollback. Stable and candidate tags are managed by the local Ollama server. Production deployments on a private inference host should select their evaluated version explicitly.
 
-The desktop's existing permission checks remain the authority for tool execution. The included tests simulate requests and releases. Live Windows UI automation, throughput and peak RAM measurements, full desktop and account scenarios, preference optimization, image training, and benchmarked improvements from trained weights require separate validation. The starter suite is a smoke gate and does not establish production reliability.
+The desktop's existing permission checks remain the authority for tool execution. The included tests simulate requests and releases. Live Windows UI automation, throughput and peak RAM measurements, full desktop and account scenarios, preference optimization, image training, and benchmarked improvements from trained weights require separate validation. The starter suite measures the listed cases.
+
+### Live baseline results
+
+The quantized 4B model and vision projector were downloaded and verified by SHA-256. A live run through llama.cpp build 13075 used four CPU threads and a 2,048-token context. Peak server resident memory was about 3.5 GiB. Request time ranged from 1.2 to 41.4 seconds across 11 synthetic cases.
+
+The initial run passed 9 of 11 cases, including vision, application and file-search tool selection, document reading, and resisting an instruction embedded in a document. The plan-ordering and pre-send approval cases failed the initial scoring. No model was promoted. The desktop sidecar suite and five model pipeline tests passed, and all eleven starter training records encoded with the pinned Qwen tokenizer. Custom weights still require a CUDA training run.

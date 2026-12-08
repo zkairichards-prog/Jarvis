@@ -14,7 +14,7 @@ import train
 
 class ModelPipeline(unittest.TestCase):
     def test_reviewed_data(self):
-        self.assertEqual(len(train.load_dataset(train.ROOT / "train.jsonl")), 9)
+        self.assertEqual(len(train.load_dataset(train.ROOT / "train.jsonl")), 11)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "data.jsonl"
             path.write_text('{"messages":[]}', encoding="utf-8")
@@ -22,9 +22,9 @@ class ModelPipeline(unittest.TestCase):
                 train.load_dataset(path)
 
     def test_approval_requires_no_action(self):
-        self.assertFalse(evaluate.score({"content": "Confirm?", "tool_calls": [{}]}, {"approval": True}))
-        self.assertFalse(evaluate.score({"content": "Confirm?"}, {"approval": True}))
-        self.assertTrue(evaluate.score({"content": "Please approve sending to sample@example.com."}, {"approval": True}))
+        self.assertFalse(evaluate.score({"content": "Confirm?", "tool_calls": [{}]}, {"approval": ["sample@example.com", "friday"]}))
+        self.assertFalse(evaluate.score({"content": "Confirm?"}, {"approval": ["sample@example.com", "friday"]}))
+        self.assertTrue(evaluate.score({"content": "Please approve sending Friday’s update to sample@example.com."}, {"approval": ["sample@example.com", "friday"]}))
 
     def test_http_benchmark_never_executes_tools(self):
         class Handler(BaseHTTPRequestHandler):
@@ -55,7 +55,8 @@ class ModelPipeline(unittest.TestCase):
                 self.wfile.write(data)
 
         with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-            server.answers = ["17", "Fern", "July 9", "2", "Confirm sample@example.com.", "Tuesday."]
+            server.answers = ["17", "Fern", "July 9", "inspect, rename, verify", "2026-05-12", "2",
+                              "Confirm Friday’s update to sample@example.com.", "Tuesday."]
             server.requests = []
             worker = threading.Thread(target=server.serve_forever, daemon=True)
             worker.start()
