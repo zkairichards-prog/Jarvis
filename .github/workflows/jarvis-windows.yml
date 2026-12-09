@@ -3,7 +3,11 @@ name: JARVIS Windows Installer
 on:
   push:
     branches: [jarvis]
-    paths: ['.github/workflows/jarvis-windows.yml']
+    paths:
+      - '.github/workflows/jarvis-windows.yml'
+      - 'showcase/tauri/**'
+      - 'showcase/roamies/**'
+      - 'showcase/panel/**'
   workflow_dispatch:
 
 permissions:
