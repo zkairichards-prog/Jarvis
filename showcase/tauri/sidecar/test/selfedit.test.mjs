@@ -22,7 +22,7 @@ const selfEdit = prepareSelfEdit({ repoPath: source, task: 'Improve the test fea
 {
   const made = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: async () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: String, commitmentsText: () => '', userName: 'Test', workdir: selfEdit.repo, own: selfEdit.repo, scopeRoot: selfEdit.repo });
   const tool = (name) => made.tools.find((x) => x.name === name);
-  assert.equal(await tool('read_file').execute({ path: 'app.mjs' }), 'export const value = 1;\n');
+  assert.equal((await tool('read_file').execute({ path: 'app.mjs' })).replace(/\r\n/g, '\n'), 'export const value = 1;\n');
   await assert.rejects(tool('read_file').execute({ path: source + '/app.mjs' }), /outside this development workspace/);
   await assert.rejects(tool('write_file').execute({ path: source + '/new.mjs', content: 'bad' }), /outside this development workspace/);
 }
