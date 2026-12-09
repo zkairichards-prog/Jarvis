@@ -1,6 +1,7 @@
 // Opt-in, low-rate desktop awareness. It keeps only the latest active-window snapshot in RAM;
 // it never writes screenshots or a screen history to disk.
-const SECRET_TEXT = /\b(?:password|passcode|one[- ]time code|verification code|api key|secret key|access token)\b/i;
+const SECRET_TEXT = /\b(?:password|passcode|one[- ]time code|verification code|api key|secret key|access token|bank account|account number|card number|security code|credit card)\b/i;
+const PRIVATE_SURFACE = /lock screen|windows security|credential|password manager|sign[ -]?in|log[ -]?in|authentication|verification|bank|payment|wallet|cash app|credit card/i;
 const scrub = (s) => String(s ?? '')
   .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email]')
   .replace(/\b(?:\d[ -]?){12,19}\b/g, '[number]')
@@ -19,7 +20,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       // Skip lock/auth flows. Read-only UI Automation does not expose password control values,
       // but these common secure surfaces should not be inspected at all.
       const appTitle = `${front.app} ${front.title ?? ''}`;
-      if (/lock screen|windows security|credential|password manager|sign in|log in|authentication/i.test(appTitle)) {
+      if (PRIVATE_SURFACE.test(appTitle)) {
         latest = { at: now(), app: scrub(front.app), title: scrub(front.title), text: '', skipped: 'secure window' };
         onChange(snapshot());
         return;
@@ -31,7 +32,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
         .map((c) => c.label)
         .filter(Boolean);
       const text = [...(ui?.texts ?? []), ...labels]
-        .map(scrub).filter((s) => s.length > 1)
+        .map(scrub).filter((s) => s.length > 1 && !SECRET_TEXT.test(s))
         .filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 1800);
       const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text };
       if (JSON.stringify({ ...latest, at: 0 }) !== JSON.stringify({ ...next, at: 0 })) {

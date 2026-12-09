@@ -28,12 +28,12 @@ const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
   const watch = createScreenWatch({
     enabled: () => true,
     intervalMs: 60_000,
-    readFront: async () => ({ app: 'Credential Manager', title: 'Sign in' }),
+    readFront: async () => ({ app: 'Browser', title: 'Online Banking Sign in' }),
     readWindow: async () => { reads++; return {}; },
     onChange: (s) => { if (s) last = s; },
   });
   await wait();
-  assert.equal(reads, 0, 'does not inspect credential or sign-in windows');
+  assert.equal(reads, 0, 'does not inspect credential, sign-in, or banking windows');
   assert.equal(last.skipped, 'secure window');
   watch.stop();
 }
