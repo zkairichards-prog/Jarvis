@@ -27,7 +27,7 @@ const mail = {
 };
 const mgr = createAgents({
   fork, root: agentsRoot(), userName: 'Ken', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
-  config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, image: () => null, open: async () => {}, reveal: async () => {},
+  config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, allowBackgroundBrowser: () => true, image: () => null, open: async () => {}, reveal: async () => {},
     connections: { names: () => connections, tools: (s, q) => mail.tools(s, q), tool: (s, n) => mail.tool(s, n), trusted: () => false } },
   ui: ({ e }) => {
     events.push(e);
@@ -51,8 +51,9 @@ assert.deepEqual(log.filter((l) => l.isError), [], 'every tool call worked');
 assert.equal(a.dir, path.join(tmp, 'data', 'Roamies', 'Agents', a.folder), 'its folder is under ROAMIES_DATA_DIR');
 // What the model was given: its brief, only its tools, a prompt about its folder.
 assert.match(log[0].prompt, /Brief from Ken:\nMake a landing page for Woof Co\./);
-assert.deepEqual([...log[0].tools].sort(), ['browser_follow', 'browser_open', 'browser_read', 'finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
+assert.deepEqual([...log[0].tools].sort(), ['browser_click', 'browser_fill', 'browser_follow', 'browser_open', 'browser_read', 'finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
 assert.ok(log[0].system.includes(`Your folder is ${a.dir}.`));
+assert.match(log[0].system, /separate browser profile is enabled[\s\S]*Never request credentials[\s\S]*CAPTCHA or other human checks/);
 // It asked once (the command), not for overwriting its own file.
 const asks = events.filter((e) => e.type === 'ask');
 assert.equal(asks.length, 1);

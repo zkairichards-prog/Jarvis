@@ -234,11 +234,11 @@
     const u = state.update, b = $('head-update'), v = u.available;
     const fresh = u.result?.ok && Date.now() - (u.result.at ?? 0) < FRESH;
     const [label, aria, kind, off] =
-      u.done ? ['Done', `Roamies ${u.done} is installed. Restarting`, 'ghost', true]
-      : u.installing ? ['Updating…', `Installing Roamies ${v}`, 'ghost', true]
-      : v ? (u.page ? [`Get ${v}`, `Open the download page for Roamies ${v}`, 'primary', false] : [`Update to ${v}`, `Install Roamies ${v} and restart`, 'primary', false])
+      u.done ? ['Done', `JARVIS ${u.done} is installed. Restarting`, 'ghost', true]
+      : u.installing ? ['Updating…', `Installing JARVIS ${v}`, 'ghost', true]
+      : v ? (u.page ? [`Get ${v}`, `Open the download page for JARVIS ${v}`, 'primary', false] : [`Update to ${v}`, `Install JARVIS ${v} and restart`, 'primary', false])
       : u.checking ? ['Checking…', 'Checking for updates', 'ghost', true]
-      : fresh ? ['Up to date', `Roamies ${state.version} is up to date`, 'ghost', true]
+      : fresh ? ['Up to date', `JARVIS ${state.version} is up to date`, 'ghost', true]
       : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
       : ['Check for updates', 'Check for updates', 'ghost', false];
     b.hidden = false; b.textContent = label; b.disabled = off;
@@ -252,10 +252,10 @@
   // Quit asks first: the first press turns it into Confirm for 4 s, the second quits.
   const quitB = $('head-quit');
   let quitTimer = 0;
-  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Roamies'); };
+  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit JARVIS'); };
   quitB.addEventListener('click', () => {
     if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); act('quit'); return; }
-    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Roamies');
+    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit JARVIS');
     quitTimer = setTimeout(unarmQuit, 4000);
   });
   const closeB = $('head-close');
@@ -382,10 +382,11 @@
   function taskGroup() {
     const tasks = state.tasks ?? [];
     const labels = { working: 'Running', waiting: 'Waiting for approval', done: 'Completed', failed: 'Failed', stopped: 'Stopped' };
-    return group('Background tasks', null, null,
+    return group('Background tasks', 'Queue work for JARVIS to run while you use other apps. Keep JARVIS open; approvals appear here.', null,
       state.schedulesPaused ? el('div', { className: 'setting' },
         el('span', {}, 'Scheduled jobs paused', el('small', {}, 'Overdue jobs can run after you resume.')),
         btn('Resume schedules', () => act('resume_schedules'), { k: 'resume_schedules' })) : null,
+      btn('Queue a task', () => act('queue_job', true), { k: 'queue_task' }),
       tasks.length ? el('ul', { className: 'list', 'aria-label': 'Background tasks' }, tasks.map((task) => {
         const active = task.state === 'working' || task.state === 'waiting';
         return el('li', { className: 'item mem' },
@@ -1038,6 +1039,9 @@
   function jobGroup() {
     const jobs = state.jobs ?? [];
     return group('Scheduled jobs', 'Tasks a background agent runs when due.', jobs.length || null,
+      group(null, 'A private Chrome or Edge profile lets background tasks use sites you sign in to. Sign in in its own window; close it before a queued task starts. CAPTCHA and other human checks are yours to complete.', null,
+        toggle('Use a separate browser', 'Keeps this session separate from your everyday browser. Passwords are entered by you in the sign-in window.', !!state.backgroundBrowser?.on, () => act('backgroundbrowser'), 'backgroundbrowser'),
+        state.backgroundBrowser?.on ? btn(state.backgroundBrowser?.open ? 'Close sign-in browser' : 'Open sign-in browser', () => act('browser_signin'), { k: 'browser_signin', aria: state.backgroundBrowser?.open ? 'Close the JARVIS sign-in browser' : 'Open the JARVIS sign-in browser' }) : null),
       btn('Queue a task', () => act('queue_job', true), { k: 'queue_job' }),
       jobs.length ? el('ul', { className: 'list', 'aria-label': 'Scheduled jobs' }, jobs.map((j) => el('li', { className: 'item mem' },
         el('span', { className: 'text', dir: 'auto', title: j.title }, j.title,
@@ -1356,7 +1360,7 @@
 
   // ---------------------------------------------------------------- browser preview
   function preview() {
-    document.title = 'Roamies panel (preview with sample data)';
+    document.title = 'JARVIS panel (preview with sample data)';
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
@@ -1404,7 +1408,7 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'Roamie', look: 'classic', looks: [['classic', 'Roamie'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      name: 'JARVIS', look: 'jarvis', looks: [['classic', 'Roamie'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?fishlong: long replies go on in S2.1 Pro (#222).

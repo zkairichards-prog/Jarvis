@@ -1,13 +1,10 @@
 name: JARVIS Installed App Tests
 
 on:
-  push:
+  workflow_run:
+    workflows: [JARVIS Windows Installer]
+    types: [completed]
     branches: [jarvis]
-    paths:
-      - '.github/workflows/jarvis-windows-smoke.yml'
-      - 'showcase/tauri/**'
-      - 'showcase/roamies/**'
-      - 'showcase/panel/**'
   workflow_dispatch:
     inputs:
       installer-run:
@@ -21,13 +18,14 @@ permissions:
 
 jobs:
   installed-app:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.installer-run || '48196925784' }}
+          run-id: ${{ inputs.installer-run || github.event.workflow_run.id || '48196925784' }}
           name: JARVIS-Windows-x64
           path: installer
 

@@ -125,6 +125,8 @@ assert.match(agentSystem('researcher', { dir: '/x', userName: 'Ken' }), /Ken wan
 assert.match(agentSystem('organizer', { dir: '/x' }), /work\/plan\.md[^\n]*report says what moved where; place is the folder you tidied/);
 assert.match(agentSystem('maker', { dir: '/x', userName: 'Ken' }), /Ken asked for something made/);
 assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is what you found or did/);
+assert.ok(!agentSystem('researcher', { dir: '/x' }).includes('separate browser profile is enabled'), 'authenticated browsing stays off by default');
+assert.match(agentSystem('researcher', { dir: '/x', browserEnabled: true }), /The user enters sign-in details directly[\s\S]*Never request credentials[\s\S]*CAPTCHA or other human checks/);
 
 // The inbox: untold news, asks first; stopped ones never; ended before this launch is old.
 {
@@ -240,7 +242,7 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   let allow = true, provider = 'anthropic';
   const config = {
     model: async () => ({ provider, model: 'm1', route: 'api' }), creds: async () => ({ accessToken: 'k', accountId: 'acc' }),
-    allowActions: () => allow, image: () => ({ type: 'image', mediaType: 'image/png', data: Buffer.from('png').toString('base64') }),
+    allowActions: () => allow, allowBackgroundBrowser: () => true, image: () => ({ type: 'image', mediaType: 'image/png', data: Buffer.from('png').toString('base64') }),
     open: async (p) => opened.push(p), reveal: async (p) => revealed.push(p),
   };
   // macOS keeps temp folders under /private/var, a system path to checkOpen: the rule sees them under a plain home.
@@ -267,6 +269,10 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(startMsg.model.model, 'm1');
   assert.equal(startMsg.content.filter((p) => p.type === 'image').length, 2, 'pictures ride along');
   assert.equal(startMsg.agent.returns, 'files', 'a maker returns files');
+  assert.equal(startMsg.agent.browserEnabled, true, 'explicit browser preference is passed to the isolated worker');
+  mgr.setBackgroundBrowser(false);
+  assert.deepEqual(c.sent.at(-1), { t: 'browser_allow', on: false }, 'turning browser permission off reaches active workers');
+  mgr.setBackgroundBrowser(true);
   assert.equal(mgr.get(a.id).told, true, 'nothing to tell while it works');
   assert.match(startMsg.content[0].text, /Make a landing page for Woof Co\./);
   assert.equal(lastOf('launch').agent.id, a.id);
@@ -486,9 +492,12 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(mgr.get(b.id).request, undefined);
   // A scheduled job's run belongs to no turn: whatever they last said never rides into its brief.
   said = 'remind me to call mum';
-  const sch = await mgr.start({ type: 'researcher', title: 'News', brief: 'Sum up the news.', scheduled: true });
+  const scheduledClaimId = 'claim-123';
+  const sch = await mgr.start({ type: 'researcher', title: 'News', brief: 'Sum up the news.', scheduled: true, scheduledClaimId });
   assert.equal(children[2].sent[0].content, 'Brief from Ken:\nSum up the news.');
   assert.equal(mgr.get(sch.id).request, undefined);
+  assert.equal(mgr.get(sch.id).scheduledClaimId, scheduledClaimId);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(sch.dir, '.agent.json'), 'utf8')).scheduledClaimId, scheduledClaimId, 'restart recovery can match a claim to its persisted agent');
   // The news quotes what was asked
   children[0].emit('message', { t: 'finish', result: { outcome: 'Made the page', files: [], report: null } });
   children[0].emit('message', { t: 'end', ok: true }); children[0].emit('close', 0, null);

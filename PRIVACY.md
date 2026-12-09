@@ -33,6 +33,15 @@ key) receives:
 **Websites** that you or the agent open or fetch (for example with its `web_fetch` tool) receive the usual
 request a browser would send.
 
+**Optional signed-in background browsing:** when you turn on **Use a separate browser** under Abilities → Routines,
+JARVIS opens a dedicated Chrome or Edge profile. Sites receive the normal browser requests for pages and actions an
+agent takes there. The AI provider receives the task brief and page text needed to do that task, but the profile's
+cookies and passwords are not sent to the provider. Sign-in, verification-code and payment fields are blocked from
+agent entry; you type sign-in details directly in that browser window. CAPTCHA and other human checks are left to you.
+The profile, including site cookies, stays locally in `Roamies/Data/BackgroundBrowser/Profile`, separate from your
+normal browser. Turning the feature off prevents agents from using it but does not erase it; delete that folder if you
+want to clear its saved site sessions.
+
 **Search engines**: when the agent searches the web (its `web_search` tool) on a model from Anthropic, Anthropic
 runs the search. On other providers, or when that search fails, the search words go to DuckDuckGo and, if it
 doesn't answer, to Brave, Bing or Google.
@@ -78,6 +87,7 @@ and stays on your computer:
 | `Data/logs/`             | activity logs: tool names, timings, errors and short snippets of tool results (such as a line of window or page text); text you type into apps or files is reduced to its length; kept 7 days. The app's own logs (`sidekick.log`, `sidekick-voice.log`, `sidekick-guide.log`) are here too |
 | `Data/usage.jsonl`       | token counts and timings only, never content                                       |
 | `Data/jobs.json`         | your scheduled jobs (never synced to another computer)                             |
+| `Data/BackgroundBrowser/Profile/` | the optional separate browser profile and its site sign-in cookies (never synced) |
 | `Data/mcp.json`          | your connections; their keys and tokens are kept with your other keys, not here   |
 | `Data/models/`           | the speech model, on Linux (on Windows it's in `%LOCALAPPDATA%\Roamies\models`)    |
 | `Skills/`                | the skills Roamies learned or you installed, one folder each with its `SKILL.md`   |

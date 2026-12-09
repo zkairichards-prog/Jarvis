@@ -65,7 +65,8 @@ import { aboutRoamies } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { createMcp, createMcpTools } from './mcp.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, skillIndex } from './skills.mjs';
-import { deferJob, getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
+import { closeBackgroundSignInBrowser, isBackgroundSignInBrowserOpen, openBackgroundSignInBrowser } from './browser-profile.mjs';
+import { deferJob, getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, recoverClaims, removeJob, takeDueJobs, updateJob } from './jobs.mjs';
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
@@ -128,6 +129,7 @@ const DEFAULTS = {
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
+  backgroundBrowser: false, // explicit opt-in to a separate persistent Chrome/Edge profile for background agents
   delegate: 'ask', // 'ask': hand work to subagents only when they ask for an agent or background work; 'auto': also by itself
   crew: {}, // the model picked for each specialist ('provider:model'); one with none follows hybrid models if they are on
   mcpTrust: {}, // connection name → 'always' when its tools run without the approval bubble (default: ask)
@@ -694,7 +696,7 @@ const agents = createAgents({
   fork, ui: (msg) => { ui(msg); panel(); }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
-    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
+    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, allowBackgroundBrowser: () => !!config.backgroundBrowser, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -2392,6 +2394,7 @@ function panelState() {
     tasks: agents.snapshots().sort((a, b) => Number(!!b.ask || b.live) - Number(!!a.ask || a.live) || b.started - a.started).slice(0, 25),
     schedulesPaused: !!config.schedulesPaused,
     jobs: listJobs().map(jobRow),
+    backgroundBrowser: { on: !!config.backgroundBrowser, open: isBackgroundSignInBrowserOpen() },
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
@@ -2585,6 +2588,29 @@ async function onMenu(id, via) {
     await saveConfig();
     scheduleJobs();
     menu();
+  }
+  else if (id === 'backgroundbrowser') {
+    config.backgroundBrowser = !config.backgroundBrowser;
+    await saveConfig();
+    agents.setBackgroundBrowser(config.backgroundBrowser);
+    if (!config.backgroundBrowser) await closeBackgroundSignInBrowser();
+    menu(); panel();
+    panelNote(config.backgroundBrowser
+      ? 'Separate browser access is on for background agents. Open the sign-in browser, sign in there, then close it before queued tasks use the saved session.'
+      : 'Separate browser access is off. The saved browser profile stays on this computer.');
+  }
+  else if (id === 'browser_signin') {
+    if (!config.backgroundBrowser) { panelNote('Turn on “Use a separate browser” first.', true); return; }
+    if (isBackgroundSignInBrowserOpen()) {
+      await closeBackgroundSignInBrowser();
+      panelNote('Closed the sign-in browser. Background tasks can now use its saved session.');
+    } else {
+      try {
+        await openBackgroundSignInBrowser();
+        panelNote('A separate browser is open. Sign in directly there; don’t paste passwords into JARVIS chat. Close the window before a background task uses that profile.');
+      } catch (e) { panelNote(`Couldn't open the sign-in browser: ${e.message}`, true); }
+    }
+    panel();
   }
   else if (/^task:(allow|deny):a[a-z0-9]{1,3}:[a-f\d-]{36}$/.test(id)) {
     const [, action, agentId, token] = id.split(':');
@@ -3187,11 +3213,11 @@ function jobBusy(j) {
   const prev = j.lastAgentId ? agents.get(j.lastAgentId) : null;
   return launchingJobs.has(j.id) || prev?.state === 'working' || prev?.state === 'waiting';
 }
-async function runJob(j, { now = false, claimedAt = null } = {}) {
+async function runJob(j, { now = false, claimId = null } = {}) {
   if (!j) throw new Error('No such scheduled job.');
   if (jobBusy(j)) {
     if (now) throw new Error('Its last run is still going.');
-    await deferJob(j, claimedAt);
+    await deferJob(j);
     return null;
   }
   launchingJobs.add(j.id);
@@ -3199,27 +3225,27 @@ async function runJob(j, { now = false, claimedAt = null } = {}) {
     await agents.loaded;
     if (config.schedulesPaused || (!now && (!config.allowActions || !config.model))) {
       if (now) throw new Error('Resume scheduled jobs first.');
-      await deferJob(j, claimedAt);
+      await deferJob(j);
       return null;
     }
     const current = getJob(j.id);
     if (!now && (!current || current.paused)) {
-      await deferJob(j, claimedAt);
+      await deferJob(j);
       return null;
     }
     const prev = j.lastAgentId ? agents.get(j.lastAgentId) : null;
-    const a = await agents.start({ type: j.type, title: j.title, brief: jobBrief(j, userName), returns: j.returns ?? undefined, subagent: j.subagent ?? undefined, continue: prev?.id, scheduled: true });
-    await markRun(j.id, { agentId: a.id });
+    const a = await agents.start({ type: j.type, title: j.title, brief: jobBrief(j, userName), returns: j.returns ?? undefined, subagent: j.subagent ?? undefined, continue: prev?.id, scheduled: true, scheduledClaimId: claimId });
+    await markRun(j.id, { agentId: a.id, claimId });
     logLine('job_run', { id: j.id, agent: a.id, now });
     return a;
   } catch (e) {
     if (e instanceof AgentCapacityError || e instanceof AgentLaunchStoppedError) {
       if (now) throw e;
-      await deferJob(j, claimedAt);
+      await deferJob(j);
       return null;
     }
     if (now && config.schedulesPaused) throw e;
-    await markRun(j.id, { error: e.message });
+    await markRun(j.id, { error: e.message, claimId });
     logLine('job_run', { id: j.id, error: String(e.message).slice(0, 120) });
     if (now) throw e;
     return null;
@@ -3231,17 +3257,17 @@ async function runJob(j, { now = false, claimedAt = null } = {}) {
 // A row on the Abilities page's Routines tab: when it runs next, how often, and how its last run went.
 function jobRow(j) {
   const a = j.lastAgentId ? agents.get(j.lastAgentId) : null;
-  const last = !j.lastRunAt ? '' : j.lastError ? `Didn't run: ${j.lastError}` : a?.state === 'working' || a?.state === 'waiting' ? 'Running now'
+  const last = j.claim ? 'Starting in background' : !j.lastRunAt ? '' : j.lastError ? `Didn't run: ${j.lastError}` : a?.state === 'working' || a?.state === 'waiting' ? 'Running now'
     : a?.result?.outcome ? `Last: ${a.result.outcome}` : a?.state === 'failed' ? `Last run failed${a.reason ? `: ${a.reason}` : ''}` : `Last ran ${fmtWhen(j.lastRunAt)}`;
-  return { id: j.id, title: j.title, paused: !!j.paused, next: j.paused ? 'Paused' : j.due == null ? 'No next run' : j.due <= Date.now() ? 'Queued' : fmtWhen(j.due), repeat: j.repeat ? repeatLabel(j.repeat) : '', last, bad: !!j.lastError || a?.state === 'failed' };
+  return { id: j.id, title: j.title, paused: !!j.paused, next: j.claim ? 'Starting' : j.paused ? 'Paused' : j.due == null ? 'No next run' : j.due <= Date.now() ? 'Queued' : fmtWhen(j.due), repeat: j.repeat ? repeatLabel(j.repeat) : '', last, bad: !!j.lastError || a?.state === 'failed' };
 }
 async function jobTick() {
   if (onboarding || config.schedulesPaused || !config.allowActions || !config.model) return;
   await agents.loaded;
+  await recoverClaims(agents.list());
   if (config.schedulesPaused) return;
-  const claimedAt = Date.now();
-  const [job] = await takeDueJobs(claimedAt, { limit: 1, eligible: (j) => !jobBusy(j) });
-  if (job) await runJob(job, { claimedAt });
+  const [job] = await takeDueJobs(Date.now(), { limit: 1, eligible: (j) => !jobBusy(j) });
+  if (job) await runJob(job, { claimId: job.claim?.id ?? null });
 }
 // Like the reminders: sleeps until the next job is due, capped at a minute so sleep and clock changes are noticed.
 let jobTimer = null, dispatchingJobs = false;

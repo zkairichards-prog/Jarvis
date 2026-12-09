@@ -15,6 +15,7 @@ import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
 import { createAgentBrowser } from './agent-browser.mjs';
+import { backgroundBrowserProfile } from './browser-profile.mjs';
 import { checkMcpCall } from './safety.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
@@ -34,7 +35,7 @@ function request(msg, signal) {
   });
 }
 
-let allow = true, agent = null, route = 'api', started = false;
+let allow = true, browserAllowed = true, browser = null, agent = null, route = 'api', started = false;
 const queued = [];
 function steer(text) {
   const t = `(Message from the user while you work: ${text})`;
@@ -48,6 +49,7 @@ process.on('message', (m) => {
   else if (m?.t === 'reply') { const r = waiting.get(m.id); waiting.delete(m.id); r?.(m.value ?? null); }
   else if (m?.t === 'steer' && typeof m.text === 'string') steer(m.text.slice(0, 4000));
   else if (m?.t === 'allow') allow = !!m.on;
+  else if (m?.t === 'browser_allow') { browserAllowed = !!m.on; if (!browserAllowed) browser?.close().catch(() => {}); }
 });
 
 function end(ok, error) {
@@ -90,6 +92,7 @@ function connectionTools(a, ask) {
 
 async function run({ agent: a, model: md, content }) {
   allow = a.allow !== false;
+  browserAllowed = !!a.browserEnabled;
   route = md.route === 'claude-code' ? 'claude-code' : 'api';
   const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
   const { tools: all } = createTools({
@@ -104,7 +107,7 @@ async function run({ agent: a, model: md, content }) {
       return c?.apiKey ? { apiKey: c.apiKey, baseUrl: md.baseUrl } : null;
     },
   });
-  const browser = createAgentBrowser({ allowed: () => allow });
+  browser = createAgentBrowser({ allowed: () => allow && (!a.browserEnabled || browserAllowed), authenticated: !!a.browserEnabled, ask, profileDir: backgroundBrowserProfile() });
   const outcome = await runWithBrowser(a, md, content, all, ask, browser).finally(() => browser.close().catch(() => {}));
   end(outcome.ok, outcome.error);
 }
@@ -137,7 +140,7 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
   const ctl = new AbortController();
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {
-    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [] }), tools, maxTurns: a.maxTurns ?? 80,
+    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [], browserEnabled: !!a.browserEnabled }), tools, maxTurns: a.maxTurns ?? 80,
     thinking: md.thinking ?? undefined, signal: ctl.signal, priorMessages: [], transformContext: (msgs) => trimRun(msgs, budget),
   };
   const Fake = process.env.ROAMIES_FAKE_AGENT ? (await import(pathToFileURL(process.env.ROAMIES_FAKE_AGENT).href)).default : null;
