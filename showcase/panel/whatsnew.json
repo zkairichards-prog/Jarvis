@@ -1,6 +1,14 @@
 {
   "updates": [
     {
+      "version": "0.1.61",
+      "date": "2026-12-09",
+      "items": [
+        { "kind": "new", "title": "Live screen awareness on Windows", "text": "JARVIS samples app text every 12 seconds; only the newest sample stays in memory." },
+        { "kind": "improved", "title": "Always ready after sign-in", "text": "JARVIS starts with your Windows session and stays available from the tray." }
+      ]
+    },
+    {
       "version": "0.1.60",
       "date": "2026-12-09",
       "items": [
@@ -500,13 +508,6 @@
       "items": [
         { "kind": "improved", "title": "Replies start sooner", "text": "I cut the wait before Roamies starts talking, and gave each voice more variety." },
         { "kind": "improved", "title": "Photo cards fit", "text": "Photo cards now size themselves to the picture." }
-      ]
-    },
-    {
-      "version": "0.1.22",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "Stop really stops", "text": "After you hit Stop, leftover tool labels no longer hang around." }
       ]
     }
   ]

@@ -71,6 +71,7 @@ import { deferJob, getJob, jobBrief, jobsText, listJobs, markRun, nextJobDue, re
 import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
+import { createScreenWatch } from './screenwatch.mjs';
 import { z } from 'zod';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -132,6 +133,7 @@ const DEFAULTS = {
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
   backgroundBrowser: false, // explicit opt-in to a separate persistent Chrome/Edge profile for background agents
   backgroundComputer: false, // explicit opt-in: background agents may inspect and operate apps in the real desktop session
+  screenAwareness: process.platform === 'win32', // Windows: active-window accessible text sampler, latest snapshot only in RAM
   delegate: 'ask', // 'ask': hand work to subagents only when they ask for an agent or background work; 'auto': also by itself
   crew: {}, // the model picked for each specialist ('provider:model'); one with none follows hybrid models if they are on
   mcpTrust: {}, // connection name → 'always' when its tools run without the approval bubble (default: ask)
@@ -684,6 +686,13 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn 
     return c?.accessToken ? { apiKey: c.accessToken, baseUrl: c.baseUrl } : null;
   },
 });
+let watchedScreen = null;
+const screenWatch = createScreenWatch({
+  enabled: () => !!config.screenAwareness && process.platform === 'win32' && HANDS_OK,
+  readFront: () => frontData(),
+  readWindow: () => hands('ui', 'front'),
+  onChange: (s) => { watchedScreen = s; panel(); },
+});
 // The app's own manual, read when they ask about Roamies rather than sent with every request.
 tools.push({
   name: 'about_roamies',
@@ -870,8 +879,11 @@ const livePrompt = (context = '') => {
   const facts = pickFacts(context, 40), total = listFacts().length;
   lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
+  const watched = config.screenAwareness && watchedScreen?.app
+    ? `- Screen awareness is on. Latest active-window sample (${new Date(watchedScreen.at).toLocaleTimeString()}): ${watchedScreen.app}${watchedScreen.title ? ` — ${watchedScreen.title}` : ''}${watchedScreen.skipped ? ` (${watchedScreen.skipped}; content not read)` : watchedScreen.text ? `; visible accessible text: ${watchedScreen.text}` : '; no readable text was exposed by this app'}. This is transient context, not a recording.\n`
+    : '';
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
+${frontNow ? `${frontNow}\n` : ''}${watched}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
 ${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -2326,7 +2338,7 @@ async function saveDiagnostics() {
 function menu() {
   send({ type: 'menu', items: menuItems({
     look: lookName(), busy, loggingIn: loggingIn ? PROVIDER_LABELS[loggingIn] : null, model: getModel(config.model)?.name ?? null,
-    snap: SNAP_OK, keys: HOTKEYS_OK ? keys() : null, update, diagnosing, mac: process.platform === 'darwin',
+    snap: SNAP_OK, keys: HOTKEYS_OK ? keys() : null, update, diagnosing, mac: process.platform === 'darwin', screenAwareness: !!config.screenAwareness,
   }) });
   panel();
 }
@@ -2400,6 +2412,7 @@ function panelState() {
     jobs: listJobs().map(jobRow),
     backgroundBrowser: { on: !!config.backgroundBrowser, open: isBackgroundSignInBrowserOpen() },
     backgroundComputer: !!config.backgroundComputer,
+    screenAwareness: { on: !!config.screenAwareness, supported: process.platform === 'win32' && HANDS_OK, app: watchedScreen?.app ?? null, at: watchedScreen?.at ?? null },
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
@@ -2612,6 +2625,17 @@ async function onMenu(id, via) {
     panelNote(config.backgroundComputer
       ? 'Background desktop control is on. Agents can operate apps in your real desktop session; the pointer or active window may move. Turn this off or use Emergency stop to interrupt them.'
       : 'Background desktop control is off. Running agents can no longer inspect or operate app windows.');
+  }
+  else if (id === 'screenawareness') {
+    if (!(process.platform === 'win32' && HANDS_OK)) { panelNote('Continuous screen awareness is currently available in the Windows build with the desktop helper.', true); return; }
+    config.screenAwareness = !config.screenAwareness;
+    if (!config.screenAwareness) watchedScreen = null;
+    await saveConfig();
+    screenWatch.setEnabled();
+    menu(); panel();
+    panelNote(config.screenAwareness
+      ? 'Screen awareness is on. I sample the active app about every 12 seconds, keep only the latest text in memory, and share it with your chosen model when you ask. No screenshots or history are saved. Pause it here any time.'
+      : 'Screen awareness is paused. I stopped sampling and cleared the in-memory screen context.');
   }
   else if (id === 'browser_signin') {
     if (!config.backgroundBrowser) { panelNote('Turn on “Use a separate browser” first.', true); return; }

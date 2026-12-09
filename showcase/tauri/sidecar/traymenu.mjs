@@ -3,7 +3,7 @@
 // Stop is there only while something is running (a greyed Stop sat in the menu almost all the time).
 // look: the look's name (JARVIS…); loggingIn: the provider being signed in to; model: the model's name, or null;
 // keys: the hotkeys (null when the system can't register them); mac: show the ⌘, and ⌘Q key equivalents.
-export function menuItems({ look, busy = false, loggingIn = null, model = null, snap = false, keys = null, update = {}, diagnosing = false, mac = false }) {
+export function menuItems({ look, busy = false, loggingIn = null, model = null, snap = false, keys = null, update = {}, diagnosing = false, mac = false, screenAwareness = false }) {
   const status = busy ? `${look} is working…` : loggingIn ? `Signing in to ${loggingIn}…` : model ? `${look} is ready · ${model}` : 'Not signed in';
   const v = update.available;
   const updateLabel = update.page ? `Get Roamies ${v}…` : update.installing ? `Updating to ${v}…` : `Update to ${v} and Restart`;
@@ -13,6 +13,7 @@ export function menuItems({ look, busy = false, loggingIn = null, model = null, 
     { id: 'ask', label: `Ask ${look}…`, enabled: !busy },
     ...(snap ? [{ id: 'snap', label: 'Ask About an Area…', ...(keys ? { accel: keys.snap } : {}) }] : []),
     { id: 'show', label: `Show ${look}`, ...(keys ? { accel: keys.summon } : {}) },
+    ...(process.platform === 'win32' ? [{ id: 'screenawareness', label: `Screen awareness: ${screenAwareness ? 'On' : 'Off'}`, checked: screenAwareness }] : []),
     ...(busy ? [{ id: 'stop', label: 'Stop' }] : []),
     { sep: true },
     { id: 'panel', label: 'Open Panel…', ...(mac ? { accel: 'CmdOrCtrl+,' } : {}) },
