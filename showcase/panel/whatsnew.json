@@ -1,6 +1,16 @@
 {
   "updates": [
     {
+      "version": "0.1.60",
+      "date": "2026-12-09",
+      "items": [
+        { "kind": "new", "title": "Review code improvements", "text": "I can prepare code changes in a separate worktree, show you the patch, and ask before running the checks." },
+        { "kind": "improved", "title": "Background work recovers better", "text": "Longer tasks keep progress and have clearer recovery after interruptions." },
+        { "kind": "new", "title": "A separate browser profile", "text": "Approved site work can use its own browser session without taking over your active browser." },
+        { "kind": "improved", "title": "More computer status", "text": "JARVIS can report resource and background task status in its panel." }
+      ]
+    },
+    {
       "version": "0.1.59",
       "date": "2026-12-06",
       "items": [
