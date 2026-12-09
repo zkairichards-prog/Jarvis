@@ -110,6 +110,24 @@ const connAsks = events.filter((e) => e.type === 'ask').slice(asksBefore);
 assert.equal(connAsks.length, 1, 'only sending asked');
 assert.match(connAsks[0].agent.ask.question, /^mail: send_email/);
 
+// A code-change agent can edit only its isolated worktree, with no shell, browser, desktop or account tools.
+const worktree = path.join(tmp, 'worktree');
+fs.mkdirSync(worktree);
+fs.writeFileSync(path.join(worktree, 'app.mjs'), 'export const answer = 0;\n');
+const selfEditRecord = path.join(tmp, 'self-edit.json');
+fs.writeFileSync(selfEditRecord, '{}');
+process.env.FAKE_LOG = path.join(tmp, 'fake-developer.log');
+const doneD = ended();
+const d = await mgr.start({ type: 'maker', title: 'Code update', brief: 'Set answer to 42.', returns: 'answer', workspaceDir: worktree, selfEditManifestPath: selfEditRecord });
+const endD = await doneD;
+const logD = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+assert.equal(endD.type, 'done', `${endD.agent.reason}\n${JSON.stringify(logD, null, 1)}`);
+assert.match(logD[0].system, /isolated Git worktree/);
+assert.ok(logD[0].system.includes(worktree));
+assert.deepEqual([...logD[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_file', 'search_files', 'write_file']);
+assert.equal(fs.readFileSync(path.join(worktree, 'app.mjs'), 'utf8'), 'export const answer = 42;\n');
+assert.ok(!fs.existsSync(path.join(d.dir, 'app.mjs')), 'code changes are not copied into the agent result folder');
+
 mgr.stopAll();
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('agentrun tests: passed');

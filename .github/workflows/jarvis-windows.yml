@@ -79,6 +79,9 @@ jobs:
           $paths = @((Join-Path $env:LOCALAPPDATA 'JARVIS'), (Join-Path $env:ProgramFiles 'JARVIS'))
           $app = Get-ChildItem -Path $paths -Filter roamies.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $app) { throw 'The installed executable is missing.' }
+          $launcherOutput = & cmd.exe /d /c '..\..\JARVIS-Launcher.cmd --check'
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows launcher could not locate the installed app.' }
+          if (($launcherOutput | Select-Object -First 1).Trim('"') -ne $app.FullName) { throw "The launcher resolved '$launcherOutput' instead of '$($app.FullName)'." }
           $required = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'onnxruntime.dll',
             'sidecar/sidekick.mjs', 'sidecar/agentrun.mjs', 'sidecar/node_modules/playwright-core/package.json')
           $missing = $required | Where-Object { -not (Test-Path (Join-Path $app.DirectoryName $_)) }
@@ -89,6 +92,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The Windows voice helper failed its ONNX self-test.' }
           New-Item -ItemType Directory -Force 'installer' | Out-Null
           Copy-Item $setup.FullName 'installer/JARVIS-Windows-x64-Setup.exe'
+          Copy-Item '..\..\JARVIS-Launcher.cmd' 'installer/JARVIS-Launcher.cmd'
           $hash = Get-FileHash 'installer/JARVIS-Windows-x64-Setup.exe' -Algorithm SHA256
           Set-Content 'installer/SHA256.txt' "$($hash.Hash.ToLower())  JARVIS-Windows-x64-Setup.exe"
 

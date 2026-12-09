@@ -375,9 +375,18 @@
           btn('Emergency stop', () => act('emergency_stop'), { k: 'emergency_stop' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
       taskGroup(),
+      resourceGroup(),
       state.recentActivity === false ? null : recentList(),
       usageGroup(),
     ].flat();
+  }
+  function resourceGroup() {
+    const r = state.resources;
+    if (!r) return null;
+    const label = r.pressure === 'high' ? 'High memory use' : r.pressure === 'elevated' ? 'Memory use elevated' : r.pressure === 'unknown' ? 'Memory status unavailable' : 'Resources available';
+    const detail = `${r.memoryTotalGb ? `${r.memoryUsedGb} of ${r.memoryTotalGb} GB memory in use (${r.memoryUsedPct}%). ` : ''}JARVIS: ${r.processMemoryMb} MB · ${r.cpuCount} CPU threads.${r.pressure === 'high' ? ' Scheduled work is waiting for memory to free up.' : ''}`;
+    return group('Computer status', 'A current system snapshot. JARVIS does not keep a resource history.', null,
+      el('div', { className: 'setting' }, el('span', {}, label, el('small', { textContent: detail }))));
   }
   function taskGroup() {
     const tasks = state.tasks ?? [];
@@ -392,7 +401,7 @@
         return el('li', { className: 'item mem' },
           el('span', { className: 'text', dir: 'auto' }, task.title,
             el('small', {}, labels[task.state] ?? task.state),
-            el('small', { className: 'wrap', textContent: task.ask?.question ?? task.result?.outcome ?? task.reason ?? task.step })),
+            el('small', { className: 'wrap', textContent: task.ask?.question ?? (task.tool === 'act_in_app' ? 'Using your desktop: app control may move the pointer or change focus.' : task.tool === 'read_window' || task.tool === 'take_screenshot' ? 'Reading an app window.' : task.result?.outcome ?? task.reason ?? task.step) })),
           el('span', { className: 'row-btns' },
             task.approval ? link('Deny', () => act(`task:deny:${task.id}:${task.approval}`), { k: `deny:${task.id}` }) : null,
             task.approval ? armed('Allow', 'Confirm', `allow:${task.approval}`, `task:allow:${task.id}:${task.approval}`, `Allow action for ${task.title}`) : null,
@@ -994,7 +1003,7 @@
           link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null))];
   }
   // The keys that work from anywhere. On Wayland no app may hold its own, so it lists the commands to bind instead.
-  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list' };
+  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list', emergency: 'Emergency stop' };
   function shortcutsPage() {
     const b = state.bind, sc = state.shortcuts, w = state.writeKeys;
     if (b) {
@@ -1039,6 +1048,8 @@
   function jobGroup() {
     const jobs = state.jobs ?? [];
     return group('Scheduled jobs', 'Tasks a background agent runs when due.', jobs.length || null,
+      group(null, 'When enabled, an agent can read and operate app windows in your real desktop session. This may move the pointer, type, change focus, or interrupt your work. The separate browser is the background option that does not use your active desktop.', null,
+        toggle('Allow background agents to control apps', 'Only enable this when you want an agent to interact with desktop apps. Turn it off to revoke access.', !!state.backgroundComputer, () => act('backgroundcomputer'), 'backgroundcomputer')),
       group(null, 'A private Chrome or Edge profile lets background tasks use sites you sign in to. Sign in in its own window; close it before a queued task starts. CAPTCHA and other human checks are yours to complete.', null,
         toggle('Use a separate browser', 'Keeps this session separate from your everyday browser. Passwords are entered by you in the sign-in window.', !!state.backgroundBrowser?.on, () => act('backgroundbrowser'), 'backgroundbrowser'),
         state.backgroundBrowser?.on ? btn(state.backgroundBrowser?.open ? 'Close sign-in browser' : 'Open sign-in browser', () => act('browser_signin'), { k: 'browser_signin', aria: state.backgroundBrowser?.open ? 'Close the JARVIS sign-in browser' : 'Open the JARVIS sign-in browser' }) : null),

@@ -71,7 +71,7 @@ Each provider's own privacy policy applies to what is sent to it.
   your Keychain (macOS), with DPAPI (Windows) or in your keyring (Linux), and the passphrase itself isn't stored. Your
   sync service sees only encrypted files and random file names. Conversations, sign-ins and keys are never written
   there. Stop syncing in the panel to remove the key from this computer; the folder copy stays until you delete it.
-- The screen is captured only when Roamies answers something about your screen, or when you mark an area. On Linux
+- The screen is captured only when Roamies answers something about your screen, when you mark an area, or when you explicitly enable background desktop access and ask an agent to inspect an app. That background option can also let an agent operate the real desktop session, changing focus, pointer position, or text in an app; turning it off revokes that access from active agents. It is off by default. On Linux
   with Wayland it's taken through your desktop's screenshot portal; the copy the portal saves is deleted right away.
 
 ## What's stored on your computer

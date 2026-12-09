@@ -56,6 +56,15 @@ assert.ok(calls().some((c) => c[0] === 'capture' && c[3] === '1568'));
 // Shot at once with nothing shown on screen: no window lookup first, no preview copy for an animation.
 assert.ok(!calls().some((c) => c[0] === 'locate'), 'no locate round trip before the shot');
 assert.equal(calls().find((c) => c[0] === 'capture').length, 4, 'no preview thumbnail requested');
+// Risky clicks still require a separate yes when the general Skip Allow option is enabled.
+{
+  let asks = 0;
+  const guarded = createTools({ allowActions: () => true, skipAllow: () => true, ui: () => {}, ask: async () => { asks++; return false; }, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
+  const before = calls().filter((c) => c[0] === 'act').length;
+  await assert.rejects(guarded.tools.find((t) => t.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Submit payment' }] }, ctx), /said no, so I didn't click/);
+  assert.equal(asks, 1, 'forced risky-action approval is shown despite Skip Allow');
+  assert.equal(calls().filter((c) => c[0] === 'act').length, before, 'declined risky click never reaches the OS helper');
+}
 
 // While it acts, the overlay hears where each step lands (in order) and when the real cursor is taken, between
 // "on" and "off". Never what is typed.

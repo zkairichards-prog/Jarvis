@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
+import { AGENT_TYPES, DESKTOP_TOOLS, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
 import { checkLink, checkOpen, checkRead, checkWrite } from '../safety.mjs';
 
 const day = new Date(2026, 10, 13, 14, 5);
@@ -30,13 +30,21 @@ for (const t of ['what is an AI agent?', 'how do I create an agent in LangChain'
   assert.ok(!wantsAgent(t), `not a request for one: ${t}`);
 
 // Tools: never the screen or the user's lists.
-const all = ['take_screenshot', 'read_file', 'write_file', 'run_command', 'web_search', 'web_fetch', 'list_files', 'search_files', 'draw', 'act_in_app', 'open', 'remember_commitment'].map((name) => ({ name }));
+const all = ['take_screenshot', 'list_windows', 'read_window', 'read_file', 'write_file', 'run_command', 'web_search', 'web_fetch', 'list_files', 'search_files', 'draw', 'act_in_app', 'open', 'remember_commitment'].map((name) => ({ name }));
 for (const type of AGENT_TYPES) {
   const names = toolsFor(type, all).map((t) => t.name);
   assert.deepEqual(names.sort(), ['list_files', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
   assert.ok(!names.some((n) => SCREEN_TOOLS.includes(n)));
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');
+assert.deepEqual(toolsFor('maker', all, { computerEnabled: true }).map((t) => t.name).filter((n) => DESKTOP_TOOLS.includes(n)).sort(),
+  ['act_in_app', 'list_windows', 'read_window', 'take_screenshot'], 'desktop tools are added only to explicitly enabled agents');
+assert.match(agentSystem('maker', { dir: '/tmp/agent' }), /You can't see or control the desktop/);
+assert.match(agentSystem('maker', { dir: '/tmp/agent', computerEnabled: true }), /actual Windows\/macOS\/Linux session/);
+const developerPrompt = agentSystem('maker', { dir: '/tmp/agent', returns: 'answer', developerWorkspace: true, workspaceDir: '/tmp/isolated-worktree' });
+assert.match(developerPrompt, /isolated Git worktree/);
+assert.match(developerPrompt, /Do not commit, merge, push, publish, alter permissions or credentials, weaken safety gates/);
+assert.match(developerPrompt, /Do not run tests, builds, installers, or package scripts/);
 
 // The live state: working and waiting ones always, ended ones for a day, newest first, with ids.
 {

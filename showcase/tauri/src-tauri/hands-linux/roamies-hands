@@ -681,6 +681,9 @@ def window_at(x, y):
 RISKY = re.compile(
     r"\b(delete|remove|erase|destroy|wipe|reset|deactivate|unsubscribe|pay|purchase|buy|checkout|check out|"
     r"send|transfer|withdraw|uninstall|empty trash|discard|sign out|log out|logout|format|revoke|publish|"
+    r"submit (application|post|message|order|payment)|make public|share publicly|grant access|accept terms|"
+    r"sign (a |the )?(contract|agreement)|change (my |your )?(password|email|phone|security|privacy|recovery)|"
+    r"enable (two.factor|2fa)|disable (two.factor|2fa)|remove (two.factor|2fa|recovery)|add (two.factor|2fa)|"
     r"cancel (my |your |the )?(subscription|plan|membership|account|order)|place (the |your )?order|"
     r"confirm (payment|order|purchase|transfer)|close (my |your )?account|"
     r"eliminar|borrar|pagar|comprar|enviar|cerrar sesion|cerrar sesión|supprimer|effacer|payer|acheter|envoyer|"

@@ -23,6 +23,7 @@ import fs from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { canStartScheduledWork, resourceSnapshot } from './resources.mjs';
 import { createInterface } from 'node:readline';
 import {
   addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
@@ -122,14 +123,15 @@ const FAST = { anthropic: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gem
 // ---------- config ----------
 // On Windows, Ctrl+Alt is AltGr on many keyboards (Ctrl+Alt+S types "ś" in Polish), so it uses Ctrl+Shift.
 const DEFAULT_KEYS = process.platform === 'win32'
-  ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL' }
-  : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL' };
+  ? { talk: ['control', 'option'], summon: 'Control+Shift+KeyS', snap: 'Control+Shift+KeyA', list: 'Control+Shift+KeyL', emergency: 'Control+Shift+F12' }
+  : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', emergency: 'Control+Alt+F12' };
 const DEFAULTS = {
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
   backgroundBrowser: false, // explicit opt-in to a separate persistent Chrome/Edge profile for background agents
+  backgroundComputer: false, // explicit opt-in: background agents may inspect and operate apps in the real desktop session
   delegate: 'ask', // 'ask': hand work to subagents only when they ask for an agent or background work; 'auto': also by itself
   crew: {}, // the model picked for each specialist ('provider:model'); one with none follows hybrid models if they are on
   mcpTrust: {}, // connection name → 'always' when its tools run without the approval bubble (default: ask)
@@ -353,10 +355,10 @@ function applyKeys(m) {
     }
     next.write = m.write === 'off' ? null : m.write;
   }
-  for (const which of ['summon', 'snap', 'list']) {
+  for (const which of ['summon', 'snap', 'list', 'emergency']) {
     if (m[which] === undefined) continue;
     if (!validSummon(m[which])) return 'Use at least one of Control, Option or Command, plus a key.';
-    if (['summon', 'snap', 'list'].some((o) => o !== which && m[which] === next[o])) return 'That shortcut is already used for something else here.';
+    if (['summon', 'snap', 'list', 'emergency'].some((o) => o !== which && m[which] === next[o])) return 'That shortcut is already used for something else here.';
     next[which] = m[which];
   }
   keysBefore = now;
@@ -696,7 +698,7 @@ const agents = createAgents({
   fork, ui: (msg) => { ui(msg); panel(); }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
-    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, allowBackgroundBrowser: () => !!config.backgroundBrowser, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
+    model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, allowBackgroundBrowser: () => !!config.backgroundBrowser, allowBackgroundComputer: () => !!config.backgroundComputer, skipAllow: () => !!config.allowActions && !!config.skipAllow, confirm: async (opts, signal) => isYes(await ask(opts, signal)), image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -2342,6 +2344,7 @@ function panel() {
 let panelTab = null, panelMtab = null;
 function openPanel(tab, mtab = null) { panelTab = tab; panelMtab = mtab; send({ type: 'panel_show' }); if (panelOpen) panel(); }
 const panelNote = (text, bad = false, p = null) => panelOpen && send({ type: 'panel', msg: { kind: 'note', text, bad, ...(p ? linked(p) : {}) } });
+const currentResources = () => resourceSnapshot({ totalMemory: os.totalmem(), freeMemory: os.freemem(), processRss: process.memoryUsage().rss, cpuCount: os.cpus().length, platform: process.platform });
 function panelState() {
   // The Model page's model is the user's default, never the one a heavy job is borrowing (that's hybrid.active).
   const mine = userDefault(config, routed, defaultPick), current = getModel(mine.model);
@@ -2349,6 +2352,7 @@ function panelState() {
   const today = usage.today();
   return {
     version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
+    resources: currentResources(),
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
@@ -2358,7 +2362,7 @@ function panelState() {
     // The Shortcuts page: the talk pairs, and the other shortcuts as people on this computer say them.
     shortcuts: HOTKEYS_OK ? {
       talk: VOICE_OK ? { value: sortMods(keys().talk).join('+'), pairs: talkChords(process.platform).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
-      keys: ['summon', ...(SNAP_OK ? ['snap'] : []), 'list'].map((w) => ({ id: w, words: keyWords(keys()[w]) })),
+      keys: ['summon', ...(SNAP_OK ? ['snap'] : []), 'list', 'emergency'].map((w) => ({ id: w, words: keyWords(keys()[w]) })),
     } : null,
     // The Shortcuts page's type-to-ask pick: the pairs talk isn't using, or off.
     writeKeys: HOTKEYS_OK ? { value: keys().write ? sortMods(keys().write).join('+') : 'off',
@@ -2395,6 +2399,7 @@ function panelState() {
     schedulesPaused: !!config.schedulesPaused,
     jobs: listJobs().map(jobRow),
     backgroundBrowser: { on: !!config.backgroundBrowser, open: isBackgroundSignInBrowserOpen() },
+    backgroundComputer: !!config.backgroundComputer,
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
@@ -2599,6 +2604,15 @@ async function onMenu(id, via) {
       ? 'Separate browser access is on for background agents. Open the sign-in browser, sign in there, then close it before queued tasks use the saved session.'
       : 'Separate browser access is off. The saved browser profile stays on this computer.');
   }
+  else if (id === 'backgroundcomputer') {
+    config.backgroundComputer = !config.backgroundComputer;
+    await saveConfig();
+    agents.setBackgroundComputer(config.backgroundComputer);
+    menu(); panel();
+    panelNote(config.backgroundComputer
+      ? 'Background desktop control is on. Agents can operate apps in your real desktop session; the pointer or active window may move. Turn this off or use Emergency stop to interrupt them.'
+      : 'Background desktop control is off. Running agents can no longer inspect or operate app windows.');
+  }
   else if (id === 'browser_signin') {
     if (!config.backgroundBrowser) { panelNote('Turn on “Use a separate browser” first.', true); return; }
     if (isBackgroundSignInBrowserOpen()) {
@@ -2699,7 +2713,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('talk:') && HOTKEYS_OK) keysFromPanel({ talk: id.slice(5).split('+') });
   else if (id.startsWith('shortcut:') && HOTKEYS_OK) {
     const [, which, accel] = id.split(':');
-    if (['summon', 'snap', 'list'].includes(which)) keysFromPanel({ [which]: accel });
+    if (['summon', 'snap', 'list', 'emergency'].includes(which)) keysFromPanel({ [which]: accel });
   } else if (id.startsWith('login:')) oauthLogin(id.slice(6));
   else if (id.startsWith('key:')) apiKeyLogin(id.slice(4));
   else if (id.startsWith('signout:')) signOut(id.slice(8));
@@ -3057,7 +3071,7 @@ async function onGuide(m) {
     ob({ kind: 'keys', keys: keys(), ...(error ? { error } : {}) });
   } else if (m.type === 'keybind_error') {
     // The OS refused the new show/hide shortcut (another app owns it): put the old one back.
-    if (keysBefore && ['summon', 'snap', 'list'].includes(m.which)) saveKeys({ ...keys(), [m.which]: keysBefore[m.which] });
+    if (keysBefore && ['summon', 'snap', 'list', 'emergency'].includes(m.which)) saveKeys({ ...keys(), [m.which]: keysBefore[m.which] });
     ob({ kind: 'keys', keys: keys(), error: 'Another app already uses that shortcut. Try a different one.' });
     panelNote('Another app already uses that shortcut. Try a different one.', true);
   } else if (m.type === 'ob_done') {
@@ -3266,6 +3280,7 @@ async function jobTick() {
   await agents.loaded;
   await recoverClaims(agents.list());
   if (config.schedulesPaused) return;
+  if (!canStartScheduledWork(currentResources())) return;
   const [job] = await takeDueJobs(Date.now(), { limit: 1, eligible: (j) => !jobBusy(j) });
   if (job) await runJob(job, { claimId: job.claim?.id ?? null });
 }

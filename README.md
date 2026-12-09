@@ -4,6 +4,10 @@ This copy uses Roamies' Tauri desktop app and Node sidecar. New profiles start w
 
 **Emergency stop** cancels queued chat requests, requests cancellation of the current chat, stops background agents, and pauses scheduled jobs across restarts. Work already submitted to an external service can still finish. **Resume schedules** re-enables scheduled jobs and can run overdue jobs.
 
+On Windows, **Ctrl+Shift+F12** requests an emergency stop; on macOS, use **Control+Option+F12** (change either on the Shortcuts page). Background desktop access is a separate opt-in in Routines. It uses the real desktop session: app focus, pointer position, and typing can change, so keep it off when you need the computer undisturbed. Turning the option off revokes desktop tools from active agents. Separate browser tasks do not use the desktop pointer.
+
+The Home page shows current system RAM use and JARVIS process memory. It keeps no resource history. Scheduled jobs wait while total memory use is above 92%, then retry on the next scheduler tick.
+
 ### Automatic scheduled tasks
 
 Ask JARVIS to queue a background task now, schedule it for later, or run it on a recurring schedule. The app keeps due jobs on disk and runs them in order while JARVIS is open with a model configured and app actions enabled. The Routines panel shows overdue jobs as **Queued**. When all worker slots are busy, queued jobs wait for capacity. Emergency stop pauses dispatch until you resume schedules.
@@ -31,6 +35,14 @@ On Windows or macOS, ask JARVIS to open your Formative assignment in your regula
 ### Local AI model
 
 The [JARVIS model workspace](model/README.md) contains a Windows Ollama setup, a LoRA training pipeline, a multimodal benchmark, and a gated model release command.
+
+### Safe code improvements
+
+For source-code changes, give JARVIS the path to a **clean Git checkout inside your user folder** and describe the change. After you approve, it creates a separate branch and worktree. The code agent can read and edit only files in that worktree; it has no shell, browser, desktop, account-connection, or install tools. Use `inspect_self_edit` to create and review its patch. `test_self_edit` separately asks before running that checkout's `npm test` and `npm run build`, because project scripts execute code on your computer. A passing change stays on its branch for you to merge manually. `rollback_self_edit` removes that branch and its worktree after another confirmation. This edits source code; it does not retrain the AI model or modify the installed app that is currently running.
+
+### Windows launcher
+
+After installing JARVIS, double-click `JARVIS-Launcher.cmd` to open it. The launcher checks beside itself and the usual per-user and system install locations. For a custom install path, place the launcher beside `roamies.exe`. It does not install or download anything. The Windows workflow includes it in the downloadable build artifact and checks that `--check` resolves the installed executable.
 
 ### Windows development build
 

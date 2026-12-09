@@ -284,6 +284,9 @@ fn risky_words() -> Vec<String> {
     let mut v: Vec<String> = [
         "delete", "remove", "erase", "destroy", "wipe", "reset", "deactivate", "unsubscribe", "pay", "purchase", "buy", "checkout", "check out",
         "send", "transfer", "withdraw", "uninstall", "empty trash", "discard", "sign out", "log out", "logout", "format", "revoke", "publish",
+        "submit application", "submit post", "submit message", "submit order", "submit payment", "make public", "share publicly", "grant access", "accept terms",
+        "sign contract", "sign agreement", "change password", "change my password", "change your password", "change email", "change security", "change privacy",
+        "enable 2fa", "disable 2fa", "enable two-factor", "disable two-factor", "remove 2fa", "remove two-factor", "add 2fa",
         "eliminar", "borrar", "pagar", "comprar", "enviar", "cerrar sesion", "cerrar sesión", "supprimer", "effacer", "payer", "acheter", "envoyer",
         "se deconnecter", "se déconnecter", "deconnexion", "déconnexion", "loschen", "löschen", "entfernen", "bezahlen", "kaufen", "senden",
         "abmelden", "excluir", "apagar", "terminar sessao", "terminar sessão", "elimina", "cancella", "paga", "acquista", "invia", "esci",
