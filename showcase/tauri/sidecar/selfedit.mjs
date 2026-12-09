@@ -9,6 +9,17 @@ import { checkRead } from './safety.mjs';
 
 const inside = (root, p) => { const r = path.relative(root, p); return r === '' || (!r.startsWith(`..${path.sep}`) && r !== '..' && !path.isAbsolute(r)); };
 const privateFile = (file, body) => fs.writeFileSync(file, body, { mode: 0o600 });
+function realPathForNewPath(file) {
+  let ancestor = path.resolve(file);
+  const suffix = [];
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) throw new Error('Could not resolve the self-edit workspace path.');
+    suffix.unshift(path.basename(ancestor));
+    ancestor = parent;
+  }
+  return path.resolve(fs.realpathSync.native(ancestor), ...suffix);
+}
 function git(root, args, { maxBuffer = 1 << 20 } = {}) {
   try { return execFileSync('git', ['-C', root, '-c', 'diff.external=', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 20_000, maxBuffer }); }
   catch (e) { throw new Error(String(e.stderr || e.message || 'Git command failed').trim().slice(0, 500)); }
@@ -38,7 +49,8 @@ export function prepareSelfEdit({ repoPath, task, home, dataRoot = path.join(hom
   if (git(source, ['status', '--porcelain=v1', '--untracked-files=all']).trim()) throw new Error('Commit or save the existing changes in that checkout before starting. Self-edit starts from its latest commit.');
   const base = git(source, ['rev-parse', 'HEAD']).trim();
   const targetRoot = path.resolve(dataRoot, id);
-  if (!inside(homeReal, targetRoot) || fs.existsSync(targetRoot)) throw new Error('The self-edit workspace path is unsafe or already exists.');
+  const targetRootReal = realPathForNewPath(targetRoot);
+  if (!inside(homeReal, targetRootReal) || fs.existsSync(targetRoot)) throw new Error('The self-edit workspace path is unsafe or already exists.');
   const repo = path.join(targetRoot, 'repo');
   const manifestPath = path.join(targetRoot, 'manifest.json');
   const branch = `jarvis/self-edit-${id.replace(/[^a-z0-9-]/gi, '').slice(0, 40)}`;
