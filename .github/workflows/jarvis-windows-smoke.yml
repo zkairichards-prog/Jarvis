@@ -3,12 +3,16 @@ name: JARVIS Installed App Tests
 on:
   push:
     branches: [jarvis]
-    paths: ['.github/workflows/jarvis-windows-smoke.yml']
+    paths:
+      - '.github/workflows/jarvis-windows-smoke.yml'
+      - 'showcase/tauri/**'
+      - 'showcase/roamies/**'
+      - 'showcase/panel/**'
   workflow_dispatch:
     inputs:
       installer-run:
         description: Windows installer workflow run ID
-        default: '48071421519'
+        default: '48196925784'
         required: true
 
 permissions:
@@ -23,7 +27,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.installer-run || '48071421519' }}
+          run-id: ${{ inputs.installer-run || '48196925784' }}
           name: JARVIS-Windows-x64
           path: installer
 
