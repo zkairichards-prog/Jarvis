@@ -1,5 +1,6 @@
-// Opt-in, low-rate desktop awareness. It keeps only the latest active-window snapshot in RAM;
+// Desktop awareness. It keeps only the latest active-window snapshot in RAM;
 // it never writes screenshots or a screen history to disk.
+export const SCREEN_WATCH_INTERVAL_MS = 3_000;
 const SECRET_TEXT = /\b(?:password|passcode|one[- ]time code|verification code|api key|secret key|access token|bank account|account number|card number|security code|credit card)\b/i;
 const PRIVATE_SURFACE = /lock screen|windows security|credential|password manager|sign[ -]?in|log[ -]?in|authentication|verification|bank|payment|wallet|cash app|credit card/i;
 const scrub = (s) => String(s ?? '')
@@ -8,12 +9,13 @@ const scrub = (s) => String(s ?? '')
   .replace(/https?:\/\/\S+/gi, '[web page]')
   .replace(/\s+/g, ' ').trim();
 
-export function createScreenWatch({ enabled = () => false, readFront, readWindow, onChange = () => {}, intervalMs = 12_000, now = Date.now } = {}) {
+export function createScreenWatch({ enabled = () => false, readFront, readWindow, onChange = () => {}, intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
   let timer = null, busy = false, latest = null, stopped = false;
   const snapshot = () => latest && ({ ...latest });
   async function tick() {
     if (stopped || busy || !enabled()) return;
     busy = true;
+    const startedAt = performance.now();
     try {
       const front = await readFront();
       if (!front?.app) { latest = null; return; }
@@ -41,21 +43,30 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       } else if (latest) latest = { ...latest, at: next.at };
     } catch {
       // Permission issues or unsupported apps are transient; the next scheduled sample retries.
-    } finally { busy = false; }
+    } finally {
+      busy = false;
+      if (enabled() && !stopped) {
+        // Keep starts near the requested cadence while never allowing concurrent UI Automation reads.
+        timer = setTimeout(schedule, Math.max(0, intervalMs - (performance.now() - startedAt)));
+        timer.unref?.();
+      }
+    }
   }
   function schedule() {
     if (stopped) return;
     clearTimeout(timer);
     if (!enabled()) { latest = null; onChange(null); return; }
-    void tick().finally(() => {
-      if (enabled() && !stopped) {
-        timer = setTimeout(schedule, intervalMs);
-        timer.unref?.();
-      }
-    });
+    void tick();
   }
   function setEnabled() { schedule(); }
+  function setIntervalMs(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value < 250) throw new RangeError('Screen watch interval must be at least 250 ms');
+    intervalMs = value;
+    if (enabled()) schedule();
+    return intervalMs;
+  }
   function stop() { stopped = true; clearTimeout(timer); timer = null; latest = null; }
   if (enabled()) schedule();
-  return { snapshot, setEnabled, stop };
+  return { snapshot, setEnabled, setIntervalMs, intervalMs: () => intervalMs, stop };
 }

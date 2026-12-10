@@ -700,6 +700,28 @@ tools.push({
   parameters: z.object({}),
   execute: async () => aboutRoamies({ name: lookName(), looks: LOOKS.map(([, label]) => label), mac: MAC, linux: LINUX, snap: SNAP_OK, pointer: POINTER_OK, voice: VOICE_OK, hotkeys: HOTKEYS_OK, wake: VOICE_OK && WAKE_OK }),
 });
+tools.push({
+  name: 'set_screen_watch_rate',
+  description: 'When the user explicitly asks JARVIS to watch the active Windows app more closely, set screen sampling to once per second. Set it back to every three seconds when they are done or ask to return to normal. This only refreshes the latest accessible-text context; it does not continuously analyze changes or send alerts. Respect a direct request to pause by turning screen awareness off.',
+  parameters: z.object({ rate: z.enum(['rapid', 'normal', 'off']) }),
+  execute: async ({ rate }) => {
+    if (process.platform !== 'win32' || !HANDS_OK) return 'Rapid screen awareness is available only in the Windows build with its desktop helper.';
+    if (rate === 'off') {
+      config.screenAwareness = false;
+      await saveConfig();
+      screenWatch.setEnabled();
+      menu();
+      return 'Screen awareness is off and its in-memory screen context was cleared.';
+    }
+    config.screenAwareness = true;
+    await saveConfig();
+    screenWatch.setIntervalMs(rate === 'rapid' ? 1_000 : 3_000);
+    menu();
+    return rate === 'rapid'
+      ? 'Screen awareness is sampling the active app about once per second. Only the latest accessible text stays in memory; I do not continuously analyze each sample or send alerts.'
+      : 'Screen awareness is back to its normal three-second sampling interval.';
+  },
+});
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
@@ -2412,7 +2434,7 @@ function panelState() {
     jobs: listJobs().map(jobRow),
     backgroundBrowser: { on: !!config.backgroundBrowser, open: isBackgroundSignInBrowserOpen() },
     backgroundComputer: !!config.backgroundComputer,
-    screenAwareness: { on: !!config.screenAwareness, supported: process.platform === 'win32' && HANDS_OK, app: watchedScreen?.app ?? null, at: watchedScreen?.at ?? null },
+    screenAwareness: { on: !!config.screenAwareness, supported: process.platform === 'win32' && HANDS_OK, intervalMs: screenWatch.intervalMs(), app: watchedScreen?.app ?? null, at: watchedScreen?.at ?? null },
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
     trustAll: !!config.mcpTrustAll,
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description })), learnSkills: config.learnSkills !== false,
@@ -2634,8 +2656,14 @@ async function onMenu(id, via) {
     screenWatch.setEnabled();
     menu(); panel();
     panelNote(config.screenAwareness
-      ? 'Screen awareness is on. I sample the active app about every 12 seconds, keep only the latest text in memory, and share it with your chosen model when you ask. No screenshots or history are saved. Pause it here any time.'
+      ? `Screen awareness is on. I sample the active app about every ${screenWatch.intervalMs() === 1_000 ? '1 second' : '3 seconds'}, keep only the latest text in memory, and share it with your chosen model when you ask. No screenshots or history are saved. Pause it here any time.`
       : 'Screen awareness is paused. I stopped sampling and cleared the in-memory screen context.');
+  }
+  else if (id === 'screenwatchrate') {
+    const nextRate = screenWatch.intervalMs() === 1_000 ? 3_000 : 1_000;
+    screenWatch.setIntervalMs(nextRate);
+    menu();
+    panelNote(`Screen sampling is now about every ${nextRate === 1_000 ? '1 second' : '3 seconds'}.`);
   }
   else if (id === 'browser_signin') {
     if (!config.backgroundBrowser) { panelNote('Turn on “Use a separate browser” first.', true); return; }

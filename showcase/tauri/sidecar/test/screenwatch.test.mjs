@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { createScreenWatch } from '../screenwatch.mjs';
+import { createScreenWatch, SCREEN_WATCH_INTERVAL_MS } from '../screenwatch.mjs';
+
+assert.equal(SCREEN_WATCH_INTERVAL_MS, 3_000, 'Windows screen awareness samples on a three-second cadence by default');
 
 const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -38,4 +40,42 @@ const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
   watch.stop();
 }
 
-console.log('screenwatch: opt-in sampling, pause clearing and secure-window skip passed');
+{
+  let on = true, reads = 0;
+  const watch = createScreenWatch({
+    enabled: () => on,
+    intervalMs: 60_000,
+    readFront: async () => ({ app: 'Notepad', title: 'Notes' }),
+    readWindow: async () => { reads++; return { texts: ['Still open'] }; },
+  });
+  await wait();
+  assert.equal(watch.intervalMs(), 60_000);
+  assert.equal(watch.setIntervalMs(1_000), 1_000, 'supports on-demand one-second sampling');
+  await wait();
+  assert.equal(reads, 2, 'changing the interval triggers a fresh sample immediately');
+  on = false;
+  watch.setEnabled();
+  watch.stop();
+}
+
+{
+  let activeReads = 0, maxActiveReads = 0, samples = 0;
+  const watch = createScreenWatch({
+    enabled: () => true,
+    intervalMs: 10,
+    readFront: async () => {
+      activeReads++;
+      maxActiveReads = Math.max(maxActiveReads, activeReads);
+      await wait(8);
+      activeReads--;
+      return { app: 'Notepad', title: 'Notes' };
+    },
+    readWindow: async () => { samples++; await wait(8); return { texts: ['Still open'] }; },
+  });
+  await wait(70);
+  assert.ok(samples > 1, 'repeats sampling at the configured cadence');
+  assert.equal(maxActiveReads, 1, 'never overlaps active-window reads');
+  watch.stop();
+}
+
+console.log('screenwatch: three-second default, one-second mode, privacy skips and pause clearing passed');

@@ -1042,9 +1042,10 @@
             el('small', { className: 'wrap', textContent: f.until ? `Until ${new Date(f.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${f.task ? ` · ${f.task}` : ''}` : `Say “focus for 30 minutes”. I watch for: ${f.list.slice(0, 4).join(', ')}${f.list.length > 4 ? '…' : ''}` })),
           f.until ? link('Stop', () => act('focusstop'), { k: 'focusstop', aria: 'Stop the focus block' }) : link('Edit', () => act('distractions'), { k: 'distractions', aria: 'Edit the distraction list' })) : null),
       state.screenAwareness ? group(null, state.screenAwareness.supported
-        ? `Samples the active app about every 12 seconds. The latest accessible text stays in memory and is sent to your chosen model only when you ask. No screenshots or history are saved.${state.screenAwareness.on && state.screenAwareness.app ? ` Last seen: ${state.screenAwareness.app}${state.screenAwareness.at ? ` at ${new Date(state.screenAwareness.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}.` : ''}`
+        ? `Samples the active app about every ${state.screenAwareness.intervalMs === 1_000 ? '1 second' : '3 seconds'}. The latest accessible text stays in memory and is sent to your chosen model only when you ask. Rapid sampling refreshes context but does not analyze or alert on every change. No screenshots or history are saved.${state.screenAwareness.on && state.screenAwareness.app ? ` Last seen: ${state.screenAwareness.app}${state.screenAwareness.at ? ` at ${new Date(state.screenAwareness.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}.` : ''}`
         : 'Available in the Windows build when its desktop helper is installed.', null,
-        state.screenAwareness.supported ? toggle('Screen awareness', 'Opt in to ongoing, local screen context. Pause it here whenever you want.', state.screenAwareness.on, () => act('screenawareness'), 'screenawareness') : null) : null,
+        state.screenAwareness.supported ? toggle('Screen awareness', 'Opt in to ongoing, local screen context. Pause it here whenever you want.', state.screenAwareness.on, () => act('screenawareness'), 'screenawareness') : null,
+        state.screenAwareness.supported && state.screenAwareness.on ? toggle('Check every second', 'Use only when you ask JARVIS to monitor something closely. Higher sampling can use more CPU.', state.screenAwareness.intervalMs === 1_000, () => act('screenwatchrate'), 'screenwatchrate') : null) : null,
       jobGroup(),
     ] };
   }

@@ -1,6 +1,13 @@
 {
   "updates": [
     {
+      "version": "0.1.62",
+      "date": "2026-12-10",
+      "items": [
+        { "kind": "improved", "title": "Faster screen awareness", "text": "Normal checks run every 3 seconds; ask for a closer one-second watch." }
+      ]
+    },
+    {
       "version": "0.1.61",
       "date": "2026-12-09",
       "items": [
@@ -500,14 +507,6 @@
       "date": "2026-11-08",
       "items": [
         { "kind": "fixed", "title": "Drawings follow the screen", "text": "When the page changes under a drawing, Roamies wipes it, in any app." }
-      ]
-    },
-    {
-      "version": "0.1.22",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "improved", "title": "Replies start sooner", "text": "I cut the wait before Roamies starts talking, and gave each voice more variety." },
-        { "kind": "improved", "title": "Photo cards fit", "text": "Photo cards now size themselves to the picture." }
       ]
     }
   ]
