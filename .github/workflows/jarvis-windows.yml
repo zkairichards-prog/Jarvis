@@ -1,4 +1,5 @@
 name: JARVIS Windows Installer
+run-name: JARVIS Windows Installer (${{ github.ref_name }} @ ${{ github.sha }})
 
 on:
   push:
