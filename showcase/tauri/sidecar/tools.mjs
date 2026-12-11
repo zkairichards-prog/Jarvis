@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
-import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { parseSipsSize, readProblem, rematch, sameBounds, screenDrift, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
 import { createFormativeTool } from './formative.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
@@ -354,7 +354,7 @@ export function createTools({ allowActions, computerAllowed = null, ui, ask, ope
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
   let axNudged = 0;
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
-  let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
+  let lastRead = null; // latest in-memory screen view; action preflight catches a changed view before using it
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
   // Risky clicks the user allowed this request, as "app|kind": one Allow covers that kind in that app until the next request.
@@ -369,9 +369,9 @@ export function createTools({ allowActions, computerAllowed = null, ui, ask, ope
     return toScreen(lastShot, x, y);
   }
   // The control that read_window listed at this id, wherever it is now.
-  async function liveControls(spec) {
-    // Only the controls: the page's text isn't needed to re-find ids.
-    const fresh = await hands('ui', spec, 'controls');
+  async function liveControls(spec, latest = null) {
+    // Reuse a preflight snapshot when available; otherwise only fetch controls for id rematching.
+    const fresh = latest ?? await hands('ui', spec, 'controls');
     const problem = readProblem(lastRead, fresh.window.id, turn);
     if (problem) throw new Error(problem);
     return (id) => {
@@ -423,7 +423,7 @@ export function createTools({ allowActions, computerAllowed = null, ui, ask, ope
     const texts = Array.isArray(res.texts) ? res.texts : res.texts ? [String(res.texts)] : [];
     const elsewhere = Array.isArray(res.elsewhere) ? res.elsewhere : res.elsewhere ? [String(res.elsewhere)] : [];
     const appName = win.app ?? t;
-    lastRead = { win: win.id, app: appName, controls, turn };
+    lastRead = { win: win.id, app: appName, title: win.title ?? '', controls, texts, turn };
     const others = (all?.windows ?? []).filter((w) => w.app === appName && w.id !== win.id).length;
     const head = `${appName}${win.title ? ` — ${win.title}` : ''}${others ? ` (front window; ${appName} has ${others} more, which draw with text also searches)` : ''}`;
     if (!controls.length && !texts.length) return `${head}\n${res.note || 'No accessibility tree was available and no text was read from it (OCR found nothing). Use take_screenshot and click_at, or click_text with the visible words.'}`;
@@ -951,7 +951,7 @@ export function createTools({ allowActions, computerAllowed = null, ui, ask, ope
       },
       {
         name: 'act_in_app',
-        description: "Do things in another app: click, fill forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order: put a whole task in one call. {do:'click_text', text}: a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text}: one text field by its label, placeholder or id; replaces its text and checks it took (never click a label and type). {do:'choose', field, option}: an option in a dropdown, menu, type-to-search box or picker, however long the list (never scroll a list yourself). {do:'hover', text, near} (or id, or x, y): rests the pointer to show hidden controls (a ⋯ menu), then click_text what appears, in the same call. {do:'scroll', direction, amount, text or id}: only for content that loads as you scroll; to_end: true keeps going until a feed stops loading (things already on the page need no scrolling: click_text, fill and draw find them). {do:'click', id}; {do:'key', key} ('return', 'tab', 'escape'); {do:'type', text} only with the cursor already in a field; {do:'click_at', x, y} screenshot pixels, last resort; {do:'tab', text} (or workspace + index, or a control id) switches browser tabs through the browser itself, not by clicking the sidebar; {do:'workspace', name} switches a browser workspace and reports the tab it lands on; {do:'open_tab', url, workspace} opens a page there; {do:'close_tab', text|url|index, workspace} closes one; {do:'move_tab', text|url|index, workspace, to} moves one by reopening it there; {do:'workspace_create', name} and {do:'workspace_rename', workspace, name} change the workspace list; {do:'wait', seconds}. near: words from one item (its author, a post's first words) when many controls look alike (a Reply under every post). Dates: fill them as the page writes them (10/30/2026); if a calendar opens, choose the month and year, then click_text the day. Web addresses: use open, not the address bar; to search a site, open its search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). The result shows the window after the steps, with fresh ids and values: check it there, not with read_window. Every item on a long page: to_end if it loads more, one read_window, then one call doing every item with near; never survey a page by scrolling and screenshots. Never pay, send or delete unless asked for exactly that; pointing at a button isn't a request to click it. Delete, pay, send and sign-out clicks ask the user themselves, so when asked to click one, call this straight away instead of asking.",
+        description: "Do things in another app: click, fill forms, pick from dropdowns and date pickers, scroll, press keys. Before acting on a screen just read, it compares a fresh accessible view and stops with the current view if the window or most visible content changed; call read_window and choose a fresh target. Steps run in order: put a whole task in one call. {do:'click_text', text}: a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text}: one text field by its label, placeholder or id; replaces its text and checks it took (never click a label and type). {do:'choose', field, option}: an option in a dropdown, menu, type-to-search box or picker, however long the list (never scroll a list yourself). {do:'hover', text, near} (or id, or x, y): rests the pointer to show hidden controls (a ⋯ menu), then click_text what appears, in the same call. {do:'scroll', direction, amount, text or id}: only for content that loads as you scroll; to_end: true keeps going until a feed stops loading (things already on the page need no scrolling: click_text, fill and draw find them). {do:'click', id}; {do:'key', key} ('return', 'tab', 'escape'); {do:'type', text} only with the cursor already in a field; {do:'click_at', x, y} screenshot pixels, last resort; {do:'tab', text} (or workspace + index, or a control id) switches browser tabs through the browser itself, not by clicking the sidebar; {do:'workspace', name} switches a browser workspace and reports the tab it lands on; {do:'open_tab', url, workspace} opens a page there; {do:'close_tab', text|url|index, workspace} closes one; {do:'move_tab', text|url|index, workspace, to} moves one by reopening it there; {do:'workspace_create', name} and {do:'workspace_rename', workspace, name} change the workspace list; {do:'wait', seconds}. near: words from one item (its author, a post's first words) when many controls look alike (a Reply under every post). Dates: fill them as the page writes them (10/30/2026); if a calendar opens, choose the month and year, then click_text the day. Web addresses: use open, not the address bar; to search a site, open its search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). The result shows the window after the steps, with fresh ids and values: check it there, not with read_window. Every item on a long page: to_end if it loads more, one read_window, then one call doing every item with near; never survey a page by scrolling and screenshots. Never pay, send or delete unless asked for exactly that; pointing at a button isn't a request to click it. Delete, pay, send and sign-out clicks ask the user themselves, so when asked to click one, call this straight away instead of asking.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read
@@ -988,7 +988,20 @@ export function createTools({ allowActions, computerAllowed = null, ui, ask, ope
           const firstClick = steps.findIndex((s) => ['click', 'click_text', 'hover'].includes(s.do));
           const upTo = firstClick < 0 ? steps.length : firstClick + 1;
           const spec = t === 'front' || t.startsWith('window:') ? t : `app:${t}`;
-          const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec) : null;
+          let preflight = null;
+          if (sameApp && lastRead?.win != null) {
+            // Compare a current app snapshot with the one the model reasoned from. If it changed, return the new
+            // visible view and let the model re-read/re-plan instead of acting on stale intent.
+            preflight = await hands('ui', lastRead.app ? `app:${lastRead.app}` : spec);
+            const freshWindow = preflight.window ?? {};
+            const drift = screenDrift(lastRead, { win: freshWindow.id, title: freshWindow.title, controls: preflight.controls, texts: preflight.texts });
+            if (drift) {
+              const freshApp = freshWindow.app ?? lastRead.app ?? asked;
+              const view = controlList(preflight.controls, preflight.texts).slice(0, 1200) || 'No accessible text is available.';
+              throw new Error(`The screen changed since the last read (${drift.reason}); I did not act. Current view in ${freshApp}${freshWindow.title ? ` — ${freshWindow.title}` : ''}:\n${view}\nCall read_window to inspect this view, then choose a fresh target.`);
+            }
+          }
+          const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec, preflight) : null;
           // A point from an old screenshot can be in the wrong window: take a fresh one when it may not match.
           const wantsPoint = steps.some((s) => (s.do === 'click_at' || s.do === 'hover') && s.x != null && s.y != null);
           if (wantsPoint) {
@@ -1059,8 +1072,9 @@ export function createTools({ allowActions, computerAllowed = null, ui, ask, ope
             const appName = win.app ?? asked;
             const done = Array.isArray(res.done) ? res.done : [];
             const controls = Array.isArray(res.controls) ? res.controls : [];
-            if (!controls.length) return `In ${appName}: ${done.join(', ') || 'done'}.`;
-            lastRead = { win: win.id, app: appName, controls, turn };
+            const texts = Array.isArray(res.texts) ? res.texts : res.texts ? [String(res.texts)] : [];
+            lastRead = { win: win.id, app: appName, title: win.title ?? '', controls, texts, turn };
+            if (!controls.length) return `In ${appName}: ${done.join(', ') || 'done'}.${texts.length ? `\nText now visible: ${texts.join(' | ')}` : ''}`;
             return `In ${appName}: ${done.join(', ') || 'done'}.\nNow showing: ${win.title || appName}\n${controlList(controls, res.texts)}`;
           }
         },

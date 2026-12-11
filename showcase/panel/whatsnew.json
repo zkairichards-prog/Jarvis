@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "version": "0.1.69",
+      "date": "2026-12-11",
+      "items": [
+        {
+          "kind": "improved",
+          "title": "Checks the screen before acting",
+          "text": "A changed window or page stops the action until JARVIS reads it again."
+        }
+      ]
+    },
+    {
       "version": "0.1.68",
       "date": "2026-12-11",
       "items": [
@@ -1326,22 +1337,6 @@
           "kind": "fixed",
           "title": "Saving temp files on Windows",
           "text": "A safety check wrongly blocked saving temp files on Windows. Fixed."
-        }
-      ]
-    },
-    {
-      "version": "0.1.29",
-      "date": "2026-11-08",
-      "items": [
-        {
-          "kind": "improved",
-          "title": "Sharper pointing",
-          "text": "Rings now fit what's on screen exactly, and Roamies finds even single letters."
-        },
-        {
-          "kind": "improved",
-          "title": "Marks every match",
-          "text": "Ask where something is and Roamies marks every spot it shows up, not just one."
         }
       ]
     }

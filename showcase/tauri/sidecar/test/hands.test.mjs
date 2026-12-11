@@ -9,10 +9,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 if (!['darwin', 'win32'].includes(process.platform)) { console.log('hands tests: skipped (macOS and Windows only)'); process.exit(0); }
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-hands-test-'));
 // A .mjs helper runs on this Node (tools.mjs), so the same fake works on Windows.
-const log = path.join(dir, 'calls.jsonl'), fake = path.join(dir, 'hands.mjs');
+const log = path.join(dir, 'calls.jsonl'), fake = path.join(dir, 'hands.mjs'), screen = path.join(dir, 'screen.json');
 fs.writeFileSync(fake, `import fs from 'node:fs'; const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 const swap = ${JSON.stringify(path.join(dir, 'front.json'))};
+const screen = ${JSON.stringify(screen)};
 const win = fs.existsSync(swap) ? JSON.parse(fs.readFileSync(swap, 'utf8')) : { id: 7, app: 'TextEdit', title: 'notes.txt', bounds: [0, 0, 800, 600] };
 let o = { ok: true, window: win };
 if (a[0] === 'act') { const p = JSON.parse(a[1]); o = p.app === 'NoSuchAppRoamiesTest' ? { ok: false, error: 'No matching window is open.' } : { ok: true, done: p.steps.map((s) => s.do), window: win }; }
@@ -24,7 +25,7 @@ if (a[0] === 'act' && JSON.parse(a[1]).app === 'HopTest') {
 }
 if (a[0] === 'act' && JSON.parse(a[1]).app === 'HoverTest') console.error('@' + JSON.stringify({ ev: 'step', i: 0, do: 'hover', label: 'Q3 report', bounds: [100, 200, 80, 24] }));
 if (a[0] === 'find-text') o = { ok: true, matches: [{ text: a[2], match: 'exact', role: 'button', bounds: [100, 100, 80, 24], window: win }] };
-if (a[0] === 'ui') o = { ok: true, window: win, controls: [], texts: [], note: 'Nothing to list.' };
+if (a[0] === 'ui') o = fs.existsSync(screen) ? JSON.parse(fs.readFileSync(screen, 'utf8')) : { ok: true, window: win, controls: [], texts: [], note: 'Nothing to list.' };
 if (a[0] === 'front') { if (win.slowFront) { const t = Date.now(); while (Date.now() - t < 2000); } o = { ok: true, app: win.app, title: win.title, ...(win.url ? { url: win.url } : {}) }; }
 if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: win, pixels: [800, 600] }; }
 console.log(JSON.stringify(o));
@@ -47,6 +48,22 @@ assert.ok(!calls().some((c) => c[0] === 'capture'), 'no window pictures taken wh
 // Regression: only a read_window step failed the call; it reads the window instead.
 assert.match(await tool('act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'read_window' }] }, ctx), /^TextEdit — notes\.txt/);
 assert.ok(!calls().some((c) => c[0] === 'act' && JSON.parse(c[1]).steps.length === 0), 'no empty act sent');
+
+// A changed accessible view between read and action returns a fresh snapshot and refuses the stale action.
+{
+  const view = (prefix) => ({ ok: true, window: { id: 7, app: 'TextEdit', title: 'notes.txt' },
+    controls: Array.from({ length: 10 }, (_, i) => ({ id: i + 1, role: 'button', label: `${prefix} ${i}` })), texts: [] });
+  fs.writeFileSync(screen, JSON.stringify(view('Old page')));
+  await tool('read_window').execute({ target: 'TextEdit' }, ctx);
+  fs.writeFileSync(screen, JSON.stringify(view('New page')));
+  const before = calls().filter((c) => c[0] === 'act').length;
+  await assert.rejects(tool('act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Continue' }] }, ctx), /screen changed since the last read.*I did not act[\s\S]*New page 0[\s\S]*Call read_window/);
+  assert.equal(calls().filter((c) => c[0] === 'act').length, before, 'stale screen context never reaches the desktop helper');
+  await tool('read_window').execute({ target: 'TextEdit' }, ctx);
+  await tool('act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'click_text', text: 'Continue' }] }, ctx);
+  assert.equal(calls().filter((c) => c[0] === 'act').length, before + 1, 'a fresh read allows the requested action');
+  fs.unlinkSync(screen);
+}
 
 // Screenshots ask the helper to shrink to 1568 px and use the size it reports.
 fs.writeFileSync(log, '');

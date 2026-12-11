@@ -14,6 +14,8 @@ JARVIS chat and background-task sessions use a JARVIS-owned runtime interface. M
 
 Background tasks now receive error-specific recovery guidance, and JARVIS blocks repeating the same failed tool call. Agents should refresh the state, choose a different permitted method, and verify the result; permission blocks and human checks remain stop points.
 
+Before a desktop action based on a recent accessible screen read, JARVIS refreshes the same app and compares the window and visible controls or text. If the view changed substantially, it refuses that action and returns the current view so the agent can reread and choose a fresh target. It uses accessible UI text only for this check; screens with little accessible text may not be comparable.
+
 When you ask for a follow-up after a background task ends (for example, “when this finishes, email me”), JARVIS queues it on that task and starts a follow-up assistant turn when the task completes or fails. For independent email delivery, connect a mail service, set your own address in Abilities → Routines, and explicitly enable **Send completion emails to me automatically**. That opt-in only skips confirmation when a connected email tool exposes recipients and every detected To, CC, and BCC address is your saved address; other sends still ask. The address is kept in the OS-protected secret store. Windows administrator access and protected account actions still require Windows or service-level authorization.
 
 The Home page shows current system RAM use and JARVIS process memory. It keeps no resource history. Scheduled jobs wait while total memory use is above 92%, then retry on the next scheduler tick.
