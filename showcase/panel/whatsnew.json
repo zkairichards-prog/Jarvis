@@ -1,8 +1,19 @@
 {
   "updates": [
     {
+      "version": "0.1.65",
+      "date": "2026-12-10",
+      "items": [
+        {
+          "kind": "improved",
+          "title": "Faster replies for simple chat",
+          "text": "Short chat can use your provider's fast model; complex and image tasks keep their route."
+        }
+      ]
+    },
+    {
       "version": "0.1.64",
-      "date": "2026-12-11",
+      "date": "2026-12-10",
       "items": [
         {
           "kind": "improved",
@@ -134,7 +145,7 @@
         {
           "kind": "improved",
           "title": "Tidier capsule and notch",
-          "text": "Long statuses end in … instead of stretching me wide, and errors show in coral."
+          "text": "Long statuses end in \u2026 instead of stretching me wide, and errors show in coral."
         },
         {
           "kind": "improved",
@@ -249,7 +260,7 @@
         {
           "kind": "new",
           "title": "Live conversation",
-          "text": "Say the wake word or “let’s talk”, then keep talking. Bye ends it. Thanks LeoU29935!"
+          "text": "Say the wake word or \u201clet\u2019s talk\u201d, then keep talking. Bye ends it. Thanks LeoU29935!"
         },
         {
           "kind": "fixed",
@@ -445,7 +456,7 @@
         {
           "kind": "new",
           "title": "Menus that show on hover",
-          "text": "I can rest the pointer on a card so its hidden ⋯ menu shows, without opening the card."
+          "text": "I can rest the pointer on a card so its hidden \u22ef menu shows, without opening the card."
         },
         {
           "kind": "new",
@@ -517,7 +528,7 @@
         {
           "kind": "fixed",
           "title": "Maths said right",
-          "text": "When I speak, 3² is \"3 squared\" and ÷ is \"divided by\", and √ is \"the square root of\"."
+          "text": "When I speak, 3\u00b2 is \"3 squared\" and \u00f7 is \"divided by\", and \u221a is \"the square root of\"."
         }
       ]
     },
@@ -940,7 +951,7 @@
         {
           "kind": "new",
           "title": "Send an agent",
-          "text": "Say \"send an agent to…\" and a helper does the job in the background while you work."
+          "text": "Say \"send an agent to\u2026\" and a helper does the job in the background while you work."
         },
         {
           "kind": "new",
@@ -1133,7 +1144,7 @@
         {
           "kind": "new",
           "title": "Type to ask",
-          "text": "Tap ⌥⌘ (Ctrl+Shift on PC) and a text box pops up by your cursor. You can pick the keys."
+          "text": "Tap \u2325\u2318 (Ctrl+Shift on PC) and a text box pops up by your cursor. You can pick the keys."
         }
       ]
     },
@@ -1341,22 +1352,6 @@
           "kind": "fixed",
           "title": "Updates download reliably",
           "text": "Updates failed when GitHub was slow. I added a backup route so they come through."
-        }
-      ]
-    },
-    {
-      "version": "0.1.25",
-      "date": "2026-11-08",
-      "items": [
-        {
-          "kind": "fixed",
-          "title": "No more reading out code",
-          "text": "After a restart, Roamies sometimes read its own tool calls aloud. Not anymore."
-        },
-        {
-          "kind": "fixed",
-          "title": "Web answers in the right spot",
-          "text": "Web answer cards open where the drawn cards go, and don't scroll sideways."
         }
       ]
     }

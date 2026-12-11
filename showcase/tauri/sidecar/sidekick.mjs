@@ -47,7 +47,7 @@ import { createSpeaker, voiceProblemText, voiceWhy } from './speaker.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from './lite.mjs';
 import { handoffNote } from './quote.mjs';
 import { DELEGATE_MODES, SUBAGENTS, activeCrew, crewText, delegateNote, findSubagent } from './subagents.mjs';
-import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from './route.mjs';
+import { JOB_KINDS, findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickFastModel, pickHeavy, userDefault } from './route.mjs';
 import { becauseOf, createLimits, firstFree, isQuota, limitFrom, untilWords } from './limits.mjs';
 import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
@@ -599,7 +599,7 @@ function armRestore() {
  * Before a turn: pick the model it runs on and say what handoff note (if any) it needs: { reason, from, kind, untilText }
  * or null. `text` is what they said; system lines ("(Reminder…)") and chit-chat never switch anything.
  */
-function routeForTurn(text) {
+function routeForTurn(text, hasImage = false) {
   const t = String(text ?? ''), system = !t || t.startsWith('(');
   const dflt = defaultSpecPick(), prev = routed?.spec ?? dflt.spec, prevSlot = routed?.slot ?? 'default';
   turnNamed = null;
@@ -616,11 +616,25 @@ function routeForTurn(text) {
       kindLabel = JOB_KINDS.find((j) => j.kind === want.slot)?.label ?? 'heavy';
     }
   }
+  // A short, low-stakes chat turn can use this provider's fast model. This is a local
+  // heuristic (no extra model call); actions, research, code, sensitive topics, and images
+  // remain on the user's selected or specialized model. Restore the user's pick after one turn.
+  if (!want && !system) {
+    want = pickFastModel(t, {
+      provider: dflt.provider, currentModel: dflt.model, fastModel: FAST[dflt.provider],
+      canRun: runnableSpec, hasImage,
+    });
+    if (want) why = 'fast';
+  }
   if (want) want.slot = want.slot ?? slotOf(want.spec);
   const { pick, skipped } = firstFree([want, ...chainOrder()], limits);
   if (!pick) { routeBack(); return null; } // everything is at its limit: the default will say so when it fails
   const wanted = !!want && pick.spec === want.spec;
-  if (wanted && pick.spec !== dflt.spec) { stickyPick = { ...pick, why }; stickyUntil = Date.now() + STICKY_MS; routeTo(pick); armRestore(); }
+  if (wanted && pick.spec !== dflt.spec) {
+    if (why !== 'fast') { stickyPick = { ...pick, why }; stickyUntil = Date.now() + STICKY_MS; }
+    routeTo(pick);
+    if (why !== 'fast') armRestore();
+  }
   else if (pick.slot === 'default' || pick.spec === dflt.spec) routeBack();
   else routeTo(pick);
   // What the model taking over is told.
@@ -628,6 +642,8 @@ function routeForTurn(text) {
   // Why the model they hoped for isn't answering: its limit, or it can't be used (sign-in, key, reach, not on the account).
   const because = (kind, from, untilText, fix) => (isQuota(kind) ? { reason: 'limit', from, untilText, fix } : { reason: 'unavailable', from, untilText, because: becauseOf(kind) });
   if (retryInfo) return because(retryInfo.kind, retryInfo.from, retryInfo.untilText, retryInfo.fix);
+  // An unavailable fast lane is an optimization miss, not a user-facing handoff.
+  if (why === 'fast') return null;
   if (skipped.length && pick.spec !== prev) {
     const sk = skipped[0], info = limits.infoFor(sk);
     return because(info?.kind ?? 'limit', modelName(sk.model), untilWords(info?.until));
@@ -1611,7 +1627,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
   const retrying = retryInfo?.text === text ? retryInfo : null, retryCount = retrying?.count ?? 0;
   if (retrying) { retryInfo = retrying; if (session?.messages?.at(-1)?.role === 'user') session.messages.pop(); agent = null; }
-  const handoff = routeForTurn(turnWords || '(system)');
+  const handoff = routeForTurn(turnWords || '(system)', !!image);
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
   if (generation !== requestGeneration) return;
@@ -1815,6 +1831,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
     syncSession();
+    if (routed?.slot === 'fast') routeBack();
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     let req = null;
     if ((learnAfter || rated) && session) {

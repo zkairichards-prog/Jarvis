@@ -1,6 +1,6 @@
 // Hybrid models: which kind of job a request is, and which model it should run on (route.mjs). Run: npm test
 import assert from 'node:assert/strict';
-import { findModelByName, findModelMention, hybridOn, isChitchat, jobKinds, kindOfTool, parseSpec, pickHeavy, userDefault } from '../route.mjs';
+import { findModelByName, findModelMention, hybridOn, isChitchat, isSimpleTurn, jobKinds, kindOfTool, parseSpec, pickFastModel, pickHeavy, userDefault } from '../route.mjs';
 
 const no = () => false; // the agent check: not under test here
 const kinds = (t) => jobKinds(t, { agentCheck: no });
@@ -31,6 +31,23 @@ for (const t of ['how are you today?', 'tell me a joke', "what's the capital of 
   assert.deepEqual(kinds(t), [], String(t));
 }
 assert.ok(isChitchat('Thanks.') && isChitchat('yes') && !isChitchat('yes, then run the tests'));
+
+// The speed lane stays deliberately narrow and only uses a runnable same-provider model.
+for (const t of ['What is photosynthesis?', 'How does a rainbow form?', 'Thanks!', 'hello']) assert.equal(isSimpleTurn(t), true, t);
+for (const t of [
+  'Write a poem about spring', 'Search for the latest laptop prices', 'Open Chrome and check this',
+  'What is my password?', 'Can you email my teacher?', 'What is happening today?',
+  'What is photosynthesis?\nAlso write a report', 'What is this? https://example.com',
+]) assert.equal(isSimpleTurn(t), false, t);
+assert.deepEqual(pickFastModel('What is photosynthesis?', {
+  provider: 'openai', currentModel: 'gpt-6.1-sol', fastModel: 'gpt-6-luna', canRun: () => true,
+}), { provider: 'openai', model: 'gpt-6-luna', spec: 'openai:gpt-6-luna', slot: 'fast' });
+assert.equal(pickFastModel('What is photosynthesis?', {
+  provider: 'openai', currentModel: 'gpt-6.1-sol', fastModel: 'gpt-6-luna', canRun: () => false,
+}), null, 'an unavailable fast model never blocks the default');
+assert.equal(pickFastModel('What is shown?', {
+  provider: 'openai', currentModel: 'gpt-6.1-sol', fastModel: 'gpt-6-luna', canRun: () => true, hasImage: true,
+}), null, 'image turns stay on the image-capable selected model');
 
 // Background agents use wantsAgent (agents.mjs)
 assert.equal(jobKinds('send an agent to research dentist chairs')[0], 'agents');
