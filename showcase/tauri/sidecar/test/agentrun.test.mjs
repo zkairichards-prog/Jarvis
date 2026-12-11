@@ -82,7 +82,7 @@ const endB = await doneB;
 const logB = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 assert.equal(endB.type, 'done', `${endB.agent.reason}\n${JSON.stringify(logB, null, 1)}`);
 assert.match(logB[0].system, /Ken wants an answer, not a file/);
-assert.deepEqual(logB.filter((l) => l.isError).map((l) => l.result), ['report is missing: they asked for an answer, so write what you found or did (answer first, plain text, under 1,200 characters).'], 'told what it got wrong, once');
+assert.deepEqual(logB.filter((l) => l.isError).map((l) => l.result), ['finish failed: report is missing: they asked for an answer, so write what you found or did (answer first, plain text, under 1,200 characters).\nRecovery: Use the tool description and this error to correct the arguments, changing only what is wrong; then verify the result.'], 'told what it got wrong and how to recover, once');
 assert.deepEqual(endB.agent.result.files, []);
 assert.deepEqual(endB.agent.result.place, { kind: 'url', name: 'example.com' });
 assert.deepEqual(fs.readdirSync(path.join(b.dir, 'files')), [], 'no file made just to have one');

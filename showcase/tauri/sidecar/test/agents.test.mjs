@@ -125,6 +125,7 @@ for (const type of AGENT_TYPES) {
   assert.match(s, /~\/Desktop/);
 }
 assert.match(agentSystem('organizer', { dir: '/x' }), /one yes for all of it/);
+assert.match(agentSystem('maker', { dir: '/x' }), /When a tool fails, use the error to diagnose the cause[\s\S]*Do not repeat an identical failed call[\s\S]*Never retry around a permission block or human check/);
 // Research goes through the web tools, which need no yes, never through curl in run_command, which does.
 for (const type of AGENT_TYPES) assert.match(agentSystem(type, { dir: '/x' }), /web_search[^\n]*browser_open[^\n]*browser_follow[^\n]*browser_read[^\n]*web_fetch[^\n]*never curl or wget/);
 assert.ok(!/files\/notes\.md/.test(agentSystem('researcher', { dir: '/x' })), 'a researcher answers by default');

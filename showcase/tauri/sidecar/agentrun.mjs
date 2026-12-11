@@ -16,6 +16,7 @@ import { createMcpTools } from './mcp.mjs';
 import { createAgentBrowser } from './agent-browser.mjs';
 import { backgroundBrowserProfile } from './browser-profile.mjs';
 import { checkMcpCall } from './safety.mjs';
+import { withProblemSolving } from './problem-solving.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -144,12 +145,14 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
       },
     },
   ];
-  leanTools(tools); // short schemas for the model (lean.mjs)
+  // A tool failure should lead to diagnosis and a different safe approach, not an identical retry loop.
+  const workingTools = withProblemSolving(tools);
+  leanTools(workingTools); // short schemas for the model (lean.mjs)
   if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {
-    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [], browserEnabled: !!a.browserEnabled, computerEnabled: !!a.computerEnabled, developerWorkspace: !!a.workspaceDir, workspaceDir: agentWorkdir }), tools, maxTurns: a.maxTurns ?? 80,
+    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [], browserEnabled: !!a.browserEnabled, computerEnabled: !!a.computerEnabled, developerWorkspace: !!a.workspaceDir, workspaceDir: agentWorkdir }), tools: workingTools, maxTurns: a.maxTurns ?? 80,
     thinking: md.thinking ?? undefined, signal: ctl.signal, priorMessages: [], transformContext: (msgs) => trimRun(msgs, budget),
   };
   const Fake = process.env.ROAMIES_FAKE_AGENT ? (await import(pathToFileURL(process.env.ROAMIES_FAKE_AGENT).href)).default : null;
