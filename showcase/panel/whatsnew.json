@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "version": "0.1.70",
+      "date": "2026-12-11",
+      "items": [
+        {
+          "kind": "improved",
+          "title": "Safe retries for read errors",
+          "text": "Read-only lookups retry once after temporary errors; actions wait for a state check."
+        }
+      ]
+    },
+    {
       "version": "0.1.69",
       "date": "2026-12-11",
       "items": [
@@ -194,7 +205,7 @@
         {
           "kind": "improved",
           "title": "Tidier capsule and notch",
-          "text": "Long statuses end in \u2026 instead of stretching me wide, and errors show in coral."
+          "text": "Long statuses end in … instead of stretching me wide, and errors show in coral."
         },
         {
           "kind": "improved",
@@ -309,7 +320,7 @@
         {
           "kind": "new",
           "title": "Live conversation",
-          "text": "Say the wake word or \u201clet\u2019s talk\u201d, then keep talking. Bye ends it. Thanks LeoU29935!"
+          "text": "Say the wake word or “let’s talk”, then keep talking. Bye ends it. Thanks LeoU29935!"
         },
         {
           "kind": "fixed",
@@ -505,7 +516,7 @@
         {
           "kind": "new",
           "title": "Menus that show on hover",
-          "text": "I can rest the pointer on a card so its hidden \u22ef menu shows, without opening the card."
+          "text": "I can rest the pointer on a card so its hidden ⋯ menu shows, without opening the card."
         },
         {
           "kind": "new",
@@ -577,7 +588,7 @@
         {
           "kind": "fixed",
           "title": "Maths said right",
-          "text": "When I speak, 3\u00b2 is \"3 squared\" and \u00f7 is \"divided by\", and \u221a is \"the square root of\"."
+          "text": "When I speak, 3² is \"3 squared\" and ÷ is \"divided by\", and √ is \"the square root of\"."
         }
       ]
     },
@@ -1000,7 +1011,7 @@
         {
           "kind": "new",
           "title": "Send an agent",
-          "text": "Say \"send an agent to\u2026\" and a helper does the job in the background while you work."
+          "text": "Say \"send an agent to…\" and a helper does the job in the background while you work."
         },
         {
           "kind": "new",
@@ -1193,7 +1204,7 @@
         {
           "kind": "new",
           "title": "Type to ask",
-          "text": "Tap \u2325\u2318 (Ctrl+Shift on PC) and a text box pops up by your cursor. You can pick the keys."
+          "text": "Tap ⌥⌘ (Ctrl+Shift on PC) and a text box pops up by your cursor. You can pick the keys."
         }
       ]
     },
@@ -1326,17 +1337,6 @@
           "kind": "new",
           "title": "Windows catches up",
           "text": "On Windows, Roamies can now click and type for you, snap an area and circle things."
-        }
-      ]
-    },
-    {
-      "version": "0.1.29",
-      "date": "2026-11-09",
-      "items": [
-        {
-          "kind": "fixed",
-          "title": "Saving temp files on Windows",
-          "text": "A safety check wrongly blocked saving temp files on Windows. Fixed."
         }
       ]
     }
