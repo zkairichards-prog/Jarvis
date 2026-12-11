@@ -1,11 +1,10 @@
 // Side calls next to the conversation: folding old turns into a summary, the memory pass that learns
 // lasting facts about the user, and the skill pass that keeps a how-to from a request that took many steps. One tool-less turn each, on the cheaper summary model, on this computer's
 // own sign-in. What comes back is redacted and checked before anything is stored.
-import { Agent } from '@kenkaiiii/gg-agent';
+import { modelRuntime } from './model-runtime.mjs';
 import { REDACTION_MARKER, environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
 import { getLowestThinkingLevel, getModel, getSummaryModel } from '@kenkaiiii/gg-core';
 import { ClaudeCodeAgent } from './claudecode.mjs';
-import { agentEvents } from './agentstream.mjs';
 
 const TIMEOUT_MS = 120_000;
 const TIER = { low: 0, medium: 1, high: 2 };
@@ -32,13 +31,13 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
   const common = { model, system, tools: [], maxTurns: 1, thinking, signal };
   const agent = cc
     ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd })
-    : new Agent({
+    : modelRuntime.createApiSession({
       ...common, provider,
       resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
       baseUrl: (await credsFor(model).catch(() => null))?.baseUrl,
     });
   let out = '';
-  for await (const e of agentEvents(agent.prompt(text))) {
+  for await (const e of modelRuntime.events(agent.prompt(text))) {
     if (e.type === 'text_delta') out += e.text;
     else if (e.type === 'error') throw e.error;
   }

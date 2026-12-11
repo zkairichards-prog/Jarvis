@@ -23,7 +23,7 @@ export function createFormativeTool({ open, front, read, act, ask, isYes, allowA
 
   return {
     name: 'formative',
-    description: 'Work in the Formative assignment open in the foreground. Open takes the official login or a supplied Formative URL. Read shows the assignment. Fill enters one reviewed text answer by visible field label. Submit requires a separate user confirmation. The user handles sign-in. Read before filling or submitting.',
+    description: 'Work in the Formative assignment open in the foreground. Open takes the official login or a supplied Formative URL. Read shows the assignment. Fill enters one text answer by visible field label when the user has asked for work in Formative; do not ask again to approve each field. Submit always requires a separate user confirmation. The user handles sign-in. Read before filling or submitting.',
     parameters: z.discriminatedUnion('action', [
       z.object({ action: z.literal('open'), url: z.string().max(2048).optional() }),
       z.object({ action: z.literal('read') }),
@@ -47,15 +47,14 @@ export function createFormativeTool({ open, front, read, act, ask, isYes, allowA
       if (args.action === 'fill' && /password|passcode|security code|verification code|username/i.test(args.field)) {
         throw new Error('Sign-in fields are handled by the user.');
       }
-      const question = args.action === 'submit'
-        ? `Submit the assignment currently open in Formative? Review your answers before allowing this.`
-        : `Enter the reviewed answer in Formative field “${args.field}”?`;
-      const accepted = await ask({
-        placeholder: question, choices: ['Allow', "Don't allow"], always: true,
-        ...(args.action === 'fill' ? { prompt: `${question}\n\n${args.answer}` } : {}),
-      }, ctx?.signal);
-      ctx?.signal?.throwIfAborted();
-      if (!isYes(accepted)) throw new Error('Formative action was declined.');
+      if (args.action === 'submit') {
+        const accepted = await ask({
+          placeholder: 'Submit the assignment currently open in Formative? Review your answers before allowing this.',
+          choices: ['Allow', "Don't allow"], always: true,
+        }, ctx?.signal);
+        ctx?.signal?.throwIfAborted();
+        if (!isYes(accepted)) throw new Error('Formative submission was declined.');
+      }
       const second = await active();
       if (second.location !== first.location || second.window !== first.window || !allowActions()) {
         throw new Error('The assignment or permissions changed. Review the current page again.');

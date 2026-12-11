@@ -4,12 +4,11 @@
 // in:  {t:'start', agent, model, content} {t:'reply', id, value} {t:'steer', text} {t:'allow', on}
 // out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id}
 //      {t:'creds', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
-import { Agent } from '@kenkaiiii/gg-agent';
+import { modelRuntime } from './model-runtime.mjs';
 import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
-import { agentEvents } from './agentstream.mjs';
 import { createTools } from './tools.mjs';
 import { leanTools } from './lean.mjs';
 import { agentSystem, checkFinish, DESKTOP_TOOLS, toolsFor } from './agents.mjs';
@@ -157,7 +156,7 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
   if (Fake) agent = new Fake({ ...common, provider: md.provider });
   else if (route === 'claude-code') agent = new ClaudeCodeAgent({ ...common, executable: md.cc.executable, env: md.cc.env, cwd: agentWorkdir });
   else {
-    agent = new Agent({
+    agent = modelRuntime.createApiSession({
       ...common, provider: md.provider, maxTurnExtensions: 0, baseUrl: md.baseUrl, transportSessionId: a.id ? `roamies-agent-${a.id}` : undefined,
       resolveCredentials: async () => {
         const c = await request({ t: 'creds' });
@@ -170,7 +169,7 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
   let lastTick = 0, outOfTurns = false;
   const tick = () => { const n = Date.now(); if (n - lastTick > 5000) { lastTick = n; send({ t: 'tick' }); } };
   const once = async (input) => {
-    for await (const e of agentEvents(agent.prompt(input))) {
+    for await (const e of modelRuntime.events(agent.prompt(input))) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
       else if (e.type === 'tool_call_start') send({ t: 'tool', name: e.name });
       else if (e.type === 'tool_call_end') tick();

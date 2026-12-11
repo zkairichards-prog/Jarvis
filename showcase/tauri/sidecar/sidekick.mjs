@@ -5,11 +5,11 @@
 // in:  {type:'menu', id} {type:'answer', id, text} {type:'ui_ready'}
 // out: {type:'menu', items} {type:'ui', msg} {type:'overlays', ids}
 import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
-import { Agent } from '@kenkaiiii/gg-agent';
+import { modelRuntime } from './model-runtime.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, redactArgs } from './safety.mjs';
 import { AgentCapacityError, AgentLaunchStoppedError, agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
-import { agentEvents, stallWatch } from './agentstream.mjs';
+import { stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
 import {
   AUTH_PROVIDERS, AuthStorage, CHATGPT_USAGE_URL, OPENAI_CHATGPT_KEY, apiKeyStorageKeys, claudeCodeEnv, dualAuthProvider, ensureClaudeCodeBinary, getAuthStorageKeys, getContextWindow, getDefaultModel, getModel,
@@ -1129,7 +1129,7 @@ function makeAgent(cc) {
     });
     return;
   }
-  agent = new Agent({
+  agent = modelRuntime.createApiSession({
     ...common,
     provider: config.provider,
     // One hour on Anthropic (falls back to 5 min elsewhere); the key keeps one conversation on one cache.
@@ -1701,7 +1701,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     };
     const ctl = controller;
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
-    for await (const e of agentEvents(agent.prompt(content))) {
+    for await (const e of modelRuntime.events(agent.prompt(content))) {
       watch.event(e);
       if (e.type === 'text_delta') {
         const t = echo.push(e.text);
