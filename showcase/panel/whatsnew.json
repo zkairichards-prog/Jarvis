@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "version": "0.1.67",
+      "date": "2026-12-10",
+      "items": [
+        {
+          "kind": "improved",
+          "title": "Typing checks the full text",
+          "text": "Field entry is checked end to end; if text is missing, later steps stop."
+        }
+      ]
+    },
+    {
       "version": "0.1.66",
       "date": "2026-12-10",
       "items": [
@@ -1346,17 +1357,6 @@
           "kind": "new",
           "title": "Privacy notice",
           "text": "I wrote down exactly what Roamies does with your data. Short version: I collect nothing."
-        }
-      ]
-    },
-    {
-      "version": "0.1.28",
-      "date": "2026-11-08",
-      "items": [
-        {
-          "kind": "fixed",
-          "title": "Steps said once, not twice",
-          "text": "Guided steps were sometimes read out twice. Now you hear each one once."
         }
       ]
     }
