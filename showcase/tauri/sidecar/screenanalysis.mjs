@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 export const SCREEN_ANALYSIS_MIN_INTERVAL_MS = 30_000;
 
 const signatureOf = (s) => createHash('sha256')
-  .update(`${s.app ?? ''}\n${s.title ?? ''}\n${s.text ?? ''}`)
+  .update(`${s.app ?? ''}\n${s.title ?? ''}\n${s.text ?? ''}\n${JSON.stringify(s.change ?? null)}`)
   .digest('hex');
 
 /** Sends only the latest changed, non-sensitive screen text to an analyzer. No screen history is kept. */
@@ -67,7 +67,7 @@ export function createScreenAnalyzer({
     if (signature === lastSignature) return;
     lastSignature = signature;
     // Replace the queued sample instead of accumulating a screen history.
-    pending = { app: snapshot.app, title: snapshot.title, text: snapshot.text, at: snapshot.at };
+    pending = { app: snapshot.app, title: snapshot.title, text: snapshot.text, change: snapshot.change ?? null, at: snapshot.at };
     scheduleNext();
   }
 

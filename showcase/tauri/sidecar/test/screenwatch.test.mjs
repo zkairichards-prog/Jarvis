@@ -18,10 +18,31 @@ const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
   assert.equal(readCount, 1, 'captures a live snapshot on opt-in');
   assert.equal(changed.app, 'Notepad');
   assert.match(changed.text, /Task list · Due today/);
+  assert.deepEqual(changed.change, { appChanged: false, titleChanged: false, added: ['Task list', 'Due today'], removedCount: 0 }, 'the first sample identifies current visible text as newly seen');
   assert.ok(!changed.text.includes('private value'), 'never forwards field values');
   on = false;
   watch.setEnabled();
   assert.equal(watch.snapshot(), null, 'pause clears the in-memory context');
+  watch.stop();
+}
+
+{
+  let title = 'Draft 1', visible = 'Step one', last;
+  const watch = createScreenWatch({
+    enabled: () => true,
+    intervalMs: 60_000,
+    readFront: async () => ({ app: 'Editor', title }),
+    readWindow: async () => ({ texts: [visible] }),
+    onChange: (s) => { if (s) last = s; },
+  });
+  await wait();
+  title = 'Draft 2'; visible = 'Step two';
+  watch.setIntervalMs(1_000);
+  await wait();
+  assert.equal(last.change.titleChanged, true, 'the screen change marks a window title transition');
+  assert.deepEqual(last.change.added, ['Step two'], 'the change summary contains current new text');
+  assert.equal(last.change.removedCount, 1, 'removed text is counted without retaining its content');
+  assert.equal(watch.snapshot().change, undefined, 'the stored snapshot does not retain a text history');
   watch.stop();
 }
 

@@ -1,6 +1,6 @@
 # JARVIS model workspace
 
-The desktop's chat and background task code now use the JARVIS-owned `model-runtime-core.mjs` session contract. `model-runtime.mjs` currently adapts that interface to the existing `gg-agent` API. Provider catalogs, sign-in, credentials and the Claude Code route are still inherited integrations; replacing those adapters is a staged migration, not something this release claims to have finished.
+The desktop chat and background task sessions use the JARVIS-owned `model-runtime-core.mjs` contract. The current interactive API adapter still uses `gg-agent`. Tool-less memory, summary and learning checks now call the provider stream directly, bypassing the general agent loop. Provider catalogs, sign-in and credentials remain shared compatibility layers, while the Claude Code integration uses its existing bridge. Replacing those pieces remains a staged migration.
 
 JARVIS can use an open-weight Qwen3-VL 4B Instruct model through the desktop's existing local model provider. The baseline uses pretrained weights. Candidate training, desktop memory, and production model selection are separate workflows.
 

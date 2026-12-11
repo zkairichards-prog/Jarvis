@@ -1,6 +1,22 @@
 {
   "updates": [
     {
+      "version": "0.1.66",
+      "date": "2026-12-10",
+      "items": [
+        {
+          "kind": "improved",
+          "title": "Screen changes are clearer",
+          "text": "A brief summary shows new text and app or title changes without saving screen history."
+        },
+        {
+          "kind": "improved",
+          "title": "Direct provider summaries",
+          "text": "Memory and summary calls stream from the provider without the general agent loop."
+        }
+      ]
+    },
+    {
       "version": "0.1.65",
       "date": "2026-12-10",
       "items": [
@@ -1341,17 +1357,6 @@
           "kind": "fixed",
           "title": "Steps said once, not twice",
           "text": "Guided steps were sometimes read out twice. Now you hear each one once."
-        }
-      ]
-    },
-    {
-      "version": "0.1.27",
-      "date": "2026-11-08",
-      "items": [
-        {
-          "kind": "fixed",
-          "title": "Updates download reliably",
-          "text": "Updates failed when GitHub was slow. I added a backup route so they come through."
         }
       ]
     }

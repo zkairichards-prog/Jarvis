@@ -15,7 +15,7 @@ const flush = async () => { await Promise.resolve(); await new Promise((resolve)
     analyze: async (s) => { checked.push(s); return 'NO_ALERT'; },
     onResult: (result, s) => notices.push([result, s]),
   });
-  const snap = (text) => ({ app: 'Notepad', title: 'Notes', text, at: now });
+  const snap = (text) => ({ app: 'Notepad', title: 'Notes', text, change: { added: [text], removedCount: 0 }, at: now });
   analyzer.observe(snap('first'));
   const initial = timers.shift();
   assert.equal(initial.ms, 0, 'the first change is analyzed immediately');
@@ -32,6 +32,7 @@ const flush = async () => { await Promise.resolve(); await new Promise((resolve)
   await flush();
   assert.equal(checked.length, 2);
   assert.equal(checked[1].text, 'latest', 'only the most recent changed snapshot is analyzed');
+  assert.equal(checked[1].change.added[0], 'latest', 'the latest change summary travels with its current snapshot');
   assert.equal(notices.length, 2);
   analyzer.pause();
   enabled = false;

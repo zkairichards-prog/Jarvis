@@ -8,6 +8,20 @@ const scrub = (s) => String(s ?? '')
   .replace(/\b(?:\d[ -]?){12,19}\b/g, '[number]')
   .replace(/https?:\/\/\S+/gi, '[web page]')
   .replace(/\s+/g, ' ').trim();
+const partsOf = (text) => String(text ?? '').split(' · ').map((s) => s.trim()).filter(Boolean);
+function screenChange(previous, next) {
+  const oldParts = new Set(partsOf(previous?.text));
+  const newParts = partsOf(next.text);
+  const newSet = new Set(newParts);
+  const added = newParts.filter((s) => !oldParts.has(s)).slice(0, 12).map((s) => s.slice(0, 240));
+  const removedCount = [...oldParts].filter((s) => !newSet.has(s)).length;
+  return {
+    appChanged: !!previous && previous.app !== next.app,
+    titleChanged: !!previous && previous.title !== next.title,
+    added,
+    removedCount: Math.min(removedCount, 99),
+  };
+}
 
 export function createScreenWatch({ enabled = () => false, readFront, readWindow, onChange = () => {}, intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
   let timer = null, busy = false, latest = null, stopped = false;
@@ -37,10 +51,12 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
         .map(scrub).filter((s) => s.length > 1 && !SECRET_TEXT.test(s))
         .filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 1800);
       const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text };
-      if (JSON.stringify({ ...latest, at: 0 }) !== JSON.stringify({ ...next, at: 0 })) {
+      const key = (s) => JSON.stringify({ app: s?.app, title: s?.title, text: s?.text, skipped: s?.skipped });
+      if (key(latest) !== key(next)) {
+        const change = screenChange(latest, next);
         latest = next;
-        onChange(snapshot());
-      } else if (latest) latest = { ...latest, at: next.at };
+        onChange({ ...next, change });
+      } else if (latest) latest = next;
     } catch {
       // Permission issues or unsupported apps are transient; the next scheduled sample retries.
     } finally {
