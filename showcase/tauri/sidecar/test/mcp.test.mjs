@@ -20,7 +20,8 @@ const fake = {
       calls.push(['connect', c.name, c.env ?? null, c.headers ?? null]);
       if (c.name.startsWith('linear') && !signedIn) return { name: c.name, ok: false, toolCount: 0, tools: [], error: 'Requires login.', requiresAuth: true };
       if (c.name === 'broken') return { name: c.name, ok: false, toolCount: 0, tools: [], error: 'spawn ENOENT' };
-      const tools = c.name === 'notes' ? [tool('notes', 'search_notes', { readOnlyHint: true }), tool('notes', 'delete_note', { destructiveHint: true })] : [tool(c.name, 'ping')];
+      const tools = c.name === 'notes' ? [tool('notes', 'search_notes', { readOnlyHint: true }), tool('notes', 'delete_note', { destructiveHint: true })]
+        : c.name === 'gmail' ? [tool('gmail', 'send_email', { destructiveHint: true })] : [tool(c.name, 'ping')];
       return { name: c.name, ok: true, toolCount: tools.length, tools };
     });
   },
@@ -193,6 +194,23 @@ console.log('mcp ok');
     answers = [null];
     await assert.rejects(all.use_connection.execute({ server: 'notes', tool: 'delete_note', args: '{}' }), /Ken said no/);
     assert.equal(asked.length, 1, 'a destructive tool asks even on an always-allowed connection');
+  }
+
+  // Explicit automatic completion-email permission bypasses the send prompt only when its callback approves the exact self recipient.
+  {
+    await m.add({ name: 'gmail', url: 'https://mail.example/mcp' });
+    let selfEmailScope = true;
+    const automatic = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => false, userName: 'Ken', checkCall: checkMcpCall,
+      autoApproveSelfEmail: async (server, name, args) => selfEmailScope && server === 'gmail' && name === 'send_email' && args.to === 'ken@example.com' }).map((t) => [t.name, t]));
+    asked.length = 0;
+    assert.equal(await automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"ken@example.com"}' }), 'ran send_email {"to":"ken@example.com"}');
+    assert.equal(asked.length, 0, 'the opted-in self-recipient can be mailed by the queued follow-up');
+    answers = [null];
+    await assert.rejects(automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"someone@example.com"}' }), /Ken said no/);
+    assert.equal(asked.length, 1, 'external recipients still require approval');
+    selfEmailScope = false;
+    await assert.rejects(automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"ken@example.com"}' }), /Ken said no/);
+    assert.equal(asked.length, 2, 'self email automation is unavailable outside the queued-follow-up scope');
   }
 
   // Removing asks (skippable), then deletes.

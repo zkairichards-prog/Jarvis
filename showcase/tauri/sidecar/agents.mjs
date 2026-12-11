@@ -269,7 +269,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
     id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
-    workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working',
+    workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working', afterDone: !!a.afterDone,
     ask: a.ask ? { question: a.ask.question } : null, reason: a.reason ?? null,
     result: a.result ? { outcome: a.result.outcome, needs_you: a.result.needs_you, files: a.result.files.map((f) => ({ name: f.name, rel: f.rel, what: f.what, dir: !!f.dir })),
       place: a.result.place ? { kind: a.result.place.kind, name: a.result.place.name } : null } : null,
@@ -308,7 +308,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const newId = () => { for (;;) { const id = `a${Math.random().toString(36).slice(2, 5)}`; if (!agents.has(id)) return id; } };
   const actionsOff = 'File edits and commands are switched off, and agents need them. Tell the user to turn on "Allow File Edits & Commands" if they want one.';
 
-  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false, scheduledClaimId = null, workspaceDir = null, selfEditManifestPath = null } = {}) {
+  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, after_done: afterDone, scheduled = false, scheduledClaimId = null, workspaceDir = null, selfEditManifestPath = null } = {}) {
     const generation = launchGeneration;
     await loaded;
     // A specialist from the crew: its type, its role in front of the brief, and the model picked for it.
@@ -347,12 +347,13 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       Object.assign(a, { brief: String(brief), runs: (a.runs ?? 1) + 1, result: null, reason: null, step: '', tool: null, ended: null, seen: false, delivered: [] });
       if (to) a.deliverTo = to;
       if (returns) a.returns = returns;
+      if (afterDone !== undefined) a.afterDone = String(afterDone).slice(0, 1200).trim() || null;
       if (words) a.request = words;
       if (scheduledClaimId) a.scheduledClaimId = scheduledClaimId;
     } else {
       await fs.promises.mkdir(dirOf, { recursive: true });
       const folder = folderName(title, new Date(now()), await fs.promises.readdir(dirOf).catch(() => []));
-      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(workspaceDir ? { workspaceDir, selfEditManifestPath } : {}), ...(scheduledClaimId ? { scheduledClaimId } : {}), ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}) };
+      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(afterDone ? { afterDone: String(afterDone).slice(0, 1200).trim() } : {}), ...(workspaceDir ? { workspaceDir, selfEditManifestPath } : {}), ...(scheduledClaimId ? { scheduledClaimId } : {}), ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}) };
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
     a.returns = returnsOf(a);
@@ -626,10 +627,10 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     },
     {
       name: 'send_agent',
-      description: `Start a background agent: it works alone in its own folder (~/Roamies/Agents) while you keep talking, shown as a row in the top-right corner. Only when ${userName} asks for an agent or for work in the background, or for long hands-off work (a website, a document or slides, deep research, tidying a folder) after offering it and hearing yes; never for a quick answer or anything on the screen. It can use ${userName}'s connections (say which in the brief). type: maker (makes files), researcher (finds things out on the web, writes notes), organizer (moves and renames files, one yes for the batch). title: 2 to 5 words. brief: complete, since it sees none of this conversation: what to make or find, for whom, the style, every name and detail as ${userName} gave it (never reword a name or a number), and what done looks like; their exact words are attached for it. subagent: a specialist from the live state's Subagents list (its type and model are then set: leave them out), with a prompt for its own part; one per separate part of a request. model: only when they named one ("use Gemini for it"). inputs: file paths, or "snap" for this request's picture. deliver_to: a folder they named ("on my Desktop" → ~/Desktop). continue: a finished agent's id, to carry on in its folder. returns: files when they asked for something made (a page, document, slides, picture, "save it as…"); answer when they want something found out or done (it reports back to you, with no file); left out: files for a maker, answer otherwise. Once it starts, say nothing more: its launch is your reply.`,
+      description: `Start a background agent: it works alone in its own folder (~/Roamies/Agents) while you keep talking, shown as a row in the top-right corner. Only when ${userName} asks for an agent or for work in the background, or for long hands-off work (a website, a document or slides, deep research, tidying a folder) after offering it and hearing yes; never for a quick answer or anything on the screen. It can use ${userName}'s connections (say which in the brief). type: maker (makes files), researcher (finds things out on the web, writes notes), organizer (moves and renames files, one yes for the batch). title: 2 to 5 words. brief: complete, since it sees none of this conversation: what to make or find, for whom, the style, every name and detail as ${userName} gave it (never reword a name or a number), and what done looks like; their exact words are attached for it. subagent: a specialist from the live state's Subagents list (its type and model are then set: leave them out), with a prompt for its own part; one per separate part of a request. model: only when they named one ("use Gemini for it"). inputs: file paths, or "snap" for this request's picture. deliver_to: a folder they named ("on my Desktop" → ~/Desktop). continue: a finished agent's id, to carry on in its folder. after_done: only when ${userName} asks for a follow-up after completion, pass the requested action here (for example, "email me a brief completion notice"). When the agent ends, JARVIS starts a follow-up assistant turn using normal connection permissions. For an email, it asks before sending unless automatic self-email is separately enabled in Routines, in which case it can send only when every detected recipient is the saved self address; missing email setup or details are asked for. returns: files when they asked for something made (a page, document, slides, picture, "save it as…"); answer when they want something found out or done (it reports back to you, with no file); left out: files for a maker, answer otherwise. Once it starts, say nothing more: its launch is your reply.`,
       parameters: z.object({
         type: z.enum(AGENT_TYPES).optional(), subagent: z.string().max(40).optional(), title: z.string().min(1).max(60), brief: z.string().min(1).max(8000),
-        inputs: z.array(z.string().max(500)).max(10).optional(), deliver_to: z.string().max(500).optional(), continue: z.string().max(12).optional(),
+        inputs: z.array(z.string().max(500)).max(10).optional(), deliver_to: z.string().max(500).optional(), continue: z.string().max(12).optional(), after_done: z.string().max(1200).optional(),
         returns: z.enum(RETURNS).optional(),
         model: z.string().max(80).optional(),
       }),
@@ -665,6 +666,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   return {
     tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
+    takeAfterDone: async (id) => { await loaded; const a = agents.get(String(id)); if (!a?.afterDone) return null; const task = a.afterDone; a.afterDone = null; await saveState(a); return task; },
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,
     snapshots: () => [...agents.values()].map((a) => ({

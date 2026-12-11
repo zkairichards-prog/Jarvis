@@ -1,6 +1,15 @@
 {
   "updates": [
     {
+      "version": "0.1.63",
+      "date": "2026-12-10",
+      "items": [
+        { "kind": "new", "title": "Screen change analysis", "text": "Changed app text gets a tool-less model check every 30 seconds, when enabled." },
+        { "kind": "new", "title": "Queued task follow-ups", "text": "Ask JARVIS to email you when background work finishes." },
+        { "kind": "new", "title": "Automatic self-email", "text": "Completion emails can go only to your saved address, when enabled." }
+      ]
+    },
+    {
       "version": "0.1.62",
       "date": "2026-12-10",
       "items": [
@@ -500,13 +509,6 @@
       "date": "2026-11-08",
       "items": [
         { "kind": "fixed", "title": "Drawings clear on new pages", "text": "Drawings stuck around when a page was slow to read. They clear properly now." }
-      ]
-    },
-    {
-      "version": "0.1.23",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "Drawings follow the screen", "text": "When the page changes under a drawing, Roamies wipes it, in any app." }
       ]
     }
   ]

@@ -18,7 +18,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
     const startedAt = performance.now();
     try {
       const front = await readFront();
-      if (!front?.app) { latest = null; return; }
+      if (!front?.app) { if (latest) { latest = null; onChange(null); } return; }
       // Skip lock/auth flows. Read-only UI Automation does not expose password control values,
       // but these common secure surfaces should not be inspected at all.
       const appTitle = `${front.app} ${front.title ?? ''}`;
