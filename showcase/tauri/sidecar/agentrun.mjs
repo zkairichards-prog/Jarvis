@@ -4,17 +4,19 @@
 // in:  {t:'start', agent, model, content} {t:'reply', id, value} {t:'steer', text} {t:'allow', on}
 // out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id}
 //      {t:'creds', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
-import { Agent } from '@kenkaiiii/gg-agent';
+import { modelRuntime } from './model-runtime.mjs';
 import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
-import { agentEvents } from './agentstream.mjs';
 import { createTools } from './tools.mjs';
 import { leanTools } from './lean.mjs';
-import { agentSystem, checkFinish, toolsFor } from './agents.mjs';
+import { agentSystem, checkFinish, DESKTOP_TOOLS, toolsFor } from './agents.mjs';
 import { createMcpTools } from './mcp.mjs';
+import { createAgentBrowser } from './agent-browser.mjs';
+import { backgroundBrowserProfile } from './browser-profile.mjs';
 import { checkMcpCall } from './safety.mjs';
+import { withProblemSolving } from './problem-solving.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -33,7 +35,7 @@ function request(msg, signal) {
   });
 }
 
-let allow = true, agent = null, route = 'api', started = false;
+let allow = true, browserAllowed = true, computerAllowed = false, browser = null, agent = null, route = 'api', started = false;
 const queued = [];
 function steer(text) {
   const t = `(Message from the user while you work: ${text})`;
@@ -47,6 +49,8 @@ process.on('message', (m) => {
   else if (m?.t === 'reply') { const r = waiting.get(m.id); waiting.delete(m.id); r?.(m.value ?? null); }
   else if (m?.t === 'steer' && typeof m.text === 'string') steer(m.text.slice(0, 4000));
   else if (m?.t === 'allow') allow = !!m.on;
+  else if (m?.t === 'browser_allow') { browserAllowed = !!m.on; if (!browserAllowed) browser?.close().catch(() => {}); }
+  else if (m?.t === 'computer_allow') computerAllowed = !!m.on;
 });
 
 function end(ok, error) {
@@ -89,24 +93,41 @@ function connectionTools(a, ask) {
 
 async function run({ agent: a, model: md, content }) {
   allow = a.allow !== false;
+  browserAllowed = !!a.browserEnabled;
+  computerAllowed = !!a.computerEnabled;
   route = md.route === 'claude-code' ? 'claude-code' : 'api';
-  let result = null;
   const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
+  const agentWorkdir = a.workspaceDir || a.dir;
   const { tools: all } = createTools({
-    allowActions: () => allow, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
-    commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, pointScale: () => pointScale(md.model ?? ''),
+    allowActions: () => allow, computerAllowed: () => computerAllowed, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
+    commitmentsText: () => '', userName: a.userName || 'The user', workdir: agentWorkdir, own: agentWorkdir, scopeRoot: a.workspaceDir || null, pointScale: () => pointScale(md.model ?? ''),
     ask,
     // web_search's side search runs on the same Anthropic sign-in as this agent; other providers use the keyless engines.
     sideSearch: async () => {
       if (md.provider !== 'anthropic') return null;
-      if (route === 'claude-code') return { cc: md.cc, cwd: a.dir };
+      if (route === 'claude-code') return { cc: md.cc, cwd: agentWorkdir };
       const c = await request({ t: 'creds' });
       return c?.apiKey ? { apiKey: c.apiKey, baseUrl: md.baseUrl } : null;
     },
   });
+  browser = createAgentBrowser({ allowed: () => allow && (!a.browserEnabled || browserAllowed), authenticated: !!a.browserEnabled, ask, profileDir: backgroundBrowserProfile() });
+  const outcome = await runWithBrowser(a, md, content, all, ask, browser).finally(() => browser.close().catch(() => {}));
+  end(outcome.ok, outcome.error);
+}
+
+async function runWithBrowser(a, md, content, all, ask, browser) {
+  const agentWorkdir = a.workspaceDir || a.dir;
+  let result = null;
   const tools = [
-    ...toolsFor(a.type, all),
-    ...connectionTools(a, ask),
+    ...(a.workspaceDir ? [] : browser.tools),
+    ...toolsFor(a.type, all, { computerEnabled: !!a.computerEnabled }).filter((t) => !a.workspaceDir || ['read_file', 'list_files', 'search_files', 'write_file'].includes(t.name)).map((t) => DESKTOP_TOOLS.includes(t.name) ? {
+      ...t,
+      execute: async (...args) => {
+        if (!computerAllowed) throw new Error('Background computer access was switched off. Continue with the separate browser or report what needs the user.');
+        return t.execute(...args);
+      },
+    } : t),
+    ...(a.workspaceDir ? [] : connectionTools(a, ask)),
     {
       name: 'plan', description: 'Say what you are doing now, in one short line (under 60 characters). It shows on your row in the corner of their screen. Call it at the start of each new stage.',
       parameters: z.object({ now: z.string().min(1).max(120) }),
@@ -124,19 +145,21 @@ async function run({ agent: a, model: md, content }) {
       },
     },
   ];
-  leanTools(tools); // short schemas for the model (lean.mjs)
+  // A tool failure should lead to diagnosis and a different safe approach, not an identical retry loop.
+  const workingTools = withProblemSolving(tools);
+  leanTools(workingTools); // short schemas for the model (lean.mjs)
   if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {
-    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [] }), tools, maxTurns: a.maxTurns ?? 80,
+    model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns, connections: a.connections ?? [], browserEnabled: !!a.browserEnabled, computerEnabled: !!a.computerEnabled, developerWorkspace: !!a.workspaceDir, workspaceDir: agentWorkdir }), tools: workingTools, maxTurns: a.maxTurns ?? 80,
     thinking: md.thinking ?? undefined, signal: ctl.signal, priorMessages: [], transformContext: (msgs) => trimRun(msgs, budget),
   };
   const Fake = process.env.ROAMIES_FAKE_AGENT ? (await import(pathToFileURL(process.env.ROAMIES_FAKE_AGENT).href)).default : null;
   if (Fake) agent = new Fake({ ...common, provider: md.provider });
-  else if (route === 'claude-code') agent = new ClaudeCodeAgent({ ...common, executable: md.cc.executable, env: md.cc.env, cwd: a.dir });
+  else if (route === 'claude-code') agent = new ClaudeCodeAgent({ ...common, executable: md.cc.executable, env: md.cc.env, cwd: agentWorkdir });
   else {
-    agent = new Agent({
+    agent = modelRuntime.createApiSession({
       ...common, provider: md.provider, maxTurnExtensions: 0, baseUrl: md.baseUrl, transportSessionId: a.id ? `roamies-agent-${a.id}` : undefined,
       resolveCredentials: async () => {
         const c = await request({ t: 'creds' });
@@ -149,7 +172,7 @@ async function run({ agent: a, model: md, content }) {
   let lastTick = 0, outOfTurns = false;
   const tick = () => { const n = Date.now(); if (n - lastTick > 5000) { lastTick = n; send({ t: 'tick' }); } };
   const once = async (input) => {
-    for await (const e of agentEvents(agent.prompt(input))) {
+    for await (const e of modelRuntime.events(agent.prompt(input))) {
       if (e.type === 'text_delta' || e.type === 'thinking_delta' || e.type === 'toolcall_delta') tick();
       else if (e.type === 'tool_call_start') send({ t: 'tool', name: e.name });
       else if (e.type === 'tool_call_end') tick();
@@ -163,6 +186,6 @@ async function run({ agent: a, model: md, content }) {
   // Claude Code has no mid-run steering: what was said meanwhile is the next turn.
   while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
   if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
-  if (result) return end(true);
-  end(false, outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result');
+  if (result) return { ok: true };
+  return { ok: false, error: outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result' };
 }

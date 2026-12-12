@@ -234,11 +234,11 @@
     const u = state.update, b = $('head-update'), v = u.available;
     const fresh = u.result?.ok && Date.now() - (u.result.at ?? 0) < FRESH;
     const [label, aria, kind, off] =
-      u.done ? ['Done', `Roamies ${u.done} is installed. Restarting`, 'ghost', true]
-      : u.installing ? ['Updating…', `Installing Roamies ${v}`, 'ghost', true]
-      : v ? (u.page ? [`Get ${v}`, `Open the download page for Roamies ${v}`, 'primary', false] : [`Update to ${v}`, `Install Roamies ${v} and restart`, 'primary', false])
+      u.done ? ['Done', `JARVIS ${u.done} is installed. Restarting`, 'ghost', true]
+      : u.installing ? ['Updating…', `Installing JARVIS ${v}`, 'ghost', true]
+      : v ? (u.page ? [`Get ${v}`, `Open the download page for JARVIS ${v}`, 'primary', false] : [`Update to ${v}`, `Install JARVIS ${v} and restart`, 'primary', false])
       : u.checking ? ['Checking…', 'Checking for updates', 'ghost', true]
-      : fresh ? ['Up to date', `Roamies ${state.version} is up to date`, 'ghost', true]
+      : fresh ? ['Up to date', `JARVIS ${state.version} is up to date`, 'ghost', true]
       : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
       : ['Check for updates', 'Check for updates', 'ghost', false];
     b.hidden = false; b.textContent = label; b.disabled = off;
@@ -252,10 +252,10 @@
   // Quit asks first: the first press turns it into Confirm for 4 s, the second quits.
   const quitB = $('head-quit');
   let quitTimer = 0;
-  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Roamies'); };
+  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit JARVIS'); };
   quitB.addEventListener('click', () => {
     if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); act('quit'); return; }
-    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Roamies');
+    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit JARVIS');
     quitTimer = setTimeout(unarmQuit, 4000);
   });
   const closeB = $('head-close');
@@ -372,10 +372,42 @@
           btn('Show list', () => act('list', true), { k: 'list' }),
           state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
           state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
+          btn('Emergency stop', () => act('emergency_stop'), { k: 'emergency_stop' }),
           mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
+      taskGroup(),
+      resourceGroup(),
       state.recentActivity === false ? null : recentList(),
       usageGroup(),
     ].flat();
+  }
+  function resourceGroup() {
+    const r = state.resources;
+    if (!r) return null;
+    const label = r.pressure === 'high' ? 'High memory use' : r.pressure === 'elevated' ? 'Memory use elevated' : r.pressure === 'unknown' ? 'Memory status unavailable' : 'Resources available';
+    const detail = `${r.memoryTotalGb ? `${r.memoryUsedGb} of ${r.memoryTotalGb} GB memory in use (${r.memoryUsedPct}%). ` : ''}JARVIS: ${r.processMemoryMb} MB · ${r.cpuCount} CPU threads.${r.pressure === 'high' ? ' Scheduled work is waiting for memory to free up.' : ''}`;
+    return group('Computer status', 'A current system snapshot. JARVIS does not keep a resource history.', null,
+      el('div', { className: 'setting' }, el('span', {}, label, el('small', { textContent: detail }))));
+  }
+  function taskGroup() {
+    const tasks = state.tasks ?? [];
+    const labels = { working: 'Running', waiting: 'Waiting for approval', done: 'Completed', failed: 'Failed', stopped: 'Stopped' };
+    return group('Background tasks', 'Queue work for JARVIS to run while you use other apps. Keep JARVIS open; approvals appear here.', null,
+      state.schedulesPaused ? el('div', { className: 'setting' },
+        el('span', {}, 'Scheduled jobs paused', el('small', {}, 'Overdue jobs can run after you resume.')),
+        btn('Resume schedules', () => act('resume_schedules'), { k: 'resume_schedules' })) : null,
+      btn('Queue a task', () => act('queue_job', true), { k: 'queue_task' }),
+      tasks.length ? el('ul', { className: 'list', 'aria-label': 'Background tasks' }, tasks.map((task) => {
+        const active = task.state === 'working' || task.state === 'waiting';
+        return el('li', { className: 'item mem' },
+          el('span', { className: 'text', dir: 'auto' }, task.title,
+            el('small', {}, labels[task.state] ?? task.state),
+            el('small', { className: 'wrap', textContent: task.ask?.question ?? (task.tool === 'act_in_app' ? 'Using your desktop: app control may move the pointer or change focus.' : task.tool === 'read_window' || task.tool === 'take_screenshot' ? 'Reading an app window.' : task.result?.outcome ?? task.reason ?? task.step) })),
+          el('span', { className: 'row-btns' },
+            task.approval ? link('Deny', () => act(`task:deny:${task.id}:${task.approval}`), { k: `deny:${task.id}` }) : null,
+            task.approval ? armed('Allow', 'Confirm', `allow:${task.approval}`, `task:allow:${task.id}:${task.approval}`, `Allow action for ${task.title}`) : null,
+            active ? link('Stop', () => act(`task:stop:${task.id}`), { k: `stop:${task.id}` })
+              : link('Open folder', () => act(`task:folder:${task.id}`), { k: `folder:${task.id}` })));
+      })) : el('p', { className: 'empty', textContent: 'No background tasks yet.' }));
   }
   // Tokens used over time: today's input, output and cache hits, the last week as bars, and the 7- and 30-day
   // totals. From usage.jsonl in the data folder, which only ever holds counts and timings.
@@ -971,7 +1003,7 @@
           link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null))];
   }
   // The keys that work from anywhere. On Wayland no app may hold its own, so it lists the commands to bind instead.
-  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list' };
+  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list', emergency: 'Emergency stop' };
   function shortcutsPage() {
     const b = state.bind, sc = state.shortcuts, w = state.writeKeys;
     if (b) {
@@ -1009,13 +1041,29 @@
           el('span', {}, f.until ? 'Focus block running' : 'Focus distractions',
             el('small', { className: 'wrap', textContent: f.until ? `Until ${new Date(f.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${f.task ? ` · ${f.task}` : ''}` : `Say “focus for 30 minutes”. I watch for: ${f.list.slice(0, 4).join(', ')}${f.list.length > 4 ? '…' : ''}` })),
           f.until ? link('Stop', () => act('focusstop'), { k: 'focusstop', aria: 'Stop the focus block' }) : link('Edit', () => act('distractions'), { k: 'distractions', aria: 'Edit the distraction list' })) : null),
+      state.screenAwareness ? group(null, state.screenAwareness.supported
+        ? `Samples active-app text about every ${state.screenAwareness.intervalMs === 1_000 ? '1 second' : '3 seconds'}. The latest text stays in memory and is sent to your chosen model only when you ask, unless you separately turn on screen analysis below. No screenshots or screen history are saved.${state.screenAwareness.on && state.screenAwareness.app ? ` Last seen: ${state.screenAwareness.app}${state.screenAwareness.at ? ` at ${new Date(state.screenAwareness.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}.` : ''}`
+        : 'Available in the Windows build when its desktop helper is installed.', null,
+        state.screenAwareness.supported ? toggle('Screen awareness', 'Opt in to ongoing, local screen context. Pause it here whenever you want.', state.screenAwareness.on, () => act('screenawareness'), 'screenawareness') : null,
+        state.screenAwareness.supported && state.screenAwareness.on ? toggle('Analyze screen changes', `Sends changed, scrubbed screen text to your selected AI model for a brief heads-up, at most once every ${Math.round((state.screenAnalysis?.minIntervalMs ?? 30000) / 1000)} seconds. It cannot use tools or take actions; provider usage may apply. Off by default.`, !!state.screenAnalysis?.on, () => act('screenanalysis'), 'screenanalysis') : null,
+        state.screenAwareness.supported && state.screenAwareness.on ? toggle('Check every second', 'Sample active-app text every second. Model analysis, when enabled, remains capped at once every 30 seconds.', state.screenAwareness.intervalMs === 1_000, () => act('screenwatchrate'), 'screenwatchrate') : null) : null,
       jobGroup(),
     ] };
   }
   // Work an agent does at set times. They're made by asking (schedule_job); here they're run, paused or removed.
   function jobGroup() {
     const jobs = state.jobs ?? [];
-    return group('Scheduled jobs', 'Work an agent does for you at set times. Ask me to schedule one.', jobs.length || null,
+    return group('Scheduled jobs', 'Tasks a background agent runs when due.', jobs.length || null,
+      group(null, 'When enabled, an agent can read and operate app windows in your real desktop session. This may move the pointer, type, change focus, or interrupt your work. The separate browser is the background option that does not use your active desktop.', null,
+        toggle('Allow background agents to control apps', 'Only enable this when you want an agent to interact with desktop apps. Turn it off to revoke access.', !!state.backgroundComputer, () => act('backgroundcomputer'), 'backgroundcomputer')),
+      group(null, 'A private Chrome or Edge profile lets background tasks use sites you sign in to. Sign in in its own window; close it before a queued task starts. CAPTCHA and other human checks are yours to complete.', null,
+        toggle('Use a separate browser', 'Keeps this session separate from your everyday browser. Passwords are entered by you in the sign-in window.', !!state.backgroundBrowser?.on, () => act('backgroundbrowser'), 'backgroundbrowser'),
+        state.backgroundBrowser?.on ? btn(state.backgroundBrowser?.open ? 'Close sign-in browser' : 'Open sign-in browser', () => act('browser_signin'), { k: 'browser_signin', aria: state.backgroundBrowser?.open ? 'Close the JARVIS sign-in browser' : 'Open the JARVIS sign-in browser' }) : null),
+      group('Email follow-ups', 'Queue an email to yourself after a background task finishes. Connect an email service in Abilities → Connections.', null,
+        btn(state.selfEmail?.configured ? 'Change my email address' : 'Set my email address', () => act('selfemailsetup'), { k: 'selfemailsetup' }),
+        state.selfEmail?.configured ? toggle('Send completion emails to me automatically', 'Only connected email tools whose detected To, CC, and BCC recipients are all your saved address can send without a prompt. Other recipients still require approval.', !!state.selfEmail?.automatic, () => act('selfemailauto'), 'selfemailauto') : null,
+        state.selfEmail?.configured && !(state.selfEmail?.mailConnections ?? []).some((c) => c.state === 'connected') ? el('p', { className: 'empty', textContent: 'Connect and sign in to Gmail or another email service first.' }) : null),
+      btn('Queue a task', () => act('queue_job', true), { k: 'queue_job' }),
       jobs.length ? el('ul', { className: 'list', 'aria-label': 'Scheduled jobs' }, jobs.map((j) => el('li', { className: 'item mem' },
         el('span', { className: 'text', dir: 'auto', title: j.title }, j.title,
           el('small', { textContent: `${j.next}${j.repeat ? ` · ↻ ${j.repeat}` : ''}` }),
@@ -1333,7 +1381,7 @@
 
   // ---------------------------------------------------------------- browser preview
   function preview() {
-    document.title = 'Roamies panel (preview with sample data)';
+    document.title = 'JARVIS panel (preview with sample data)';
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
@@ -1381,7 +1429,7 @@
         { name: 'notion', remote: true, where: 'https://mcp.notion.com/mcp', enabled: true, state: 'needs-login', toolCount: 0, error: 'Requires login.' },
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
-      name: 'Roamie', look: 'classic', looks: [['classic', 'Roamie'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      name: 'JARVIS', look: 'jarvis', looks: [['classic', 'Roamie'], ['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['anime', 'Anime Girl'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?fishlong: long replies go on in S2.1 Pro (#222).

@@ -1,0 +1,105 @@
+name: JARVIS Windows Installer
+run-name: JARVIS Windows Installer (${{ github.ref_name }} @ ${{ github.sha }})
+
+on:
+  push:
+    branches: [jarvis]
+    paths:
+      - '.github/workflows/jarvis-windows.yml'
+      - 'showcase/tauri/**'
+      - 'showcase/roamies/**'
+      - 'showcase/panel/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: showcase/tauri
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: showcase/tauri/sidecar/package-lock.json
+
+      - name: Install and test the sidecar
+        working-directory: showcase/tauri/sidecar
+        run: npm ci && npm test
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            showcase/tauri/src-tauri -> target
+            showcase/tauri/src-tauri/voice-win -> target
+            showcase/tauri/src-tauri/hands-win -> target
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Build the unsigned JARVIS installer
+        env:
+          TAURI_BUNDLES: nsis
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const file = 'src-tauri/tauri.conf.json';
+          const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+          config.productName = 'JARVIS';
+          config.identifier = 'com.zkairichards.jarvis';
+          config.bundle.createUpdaterArtifacts = false;
+          config.plugins.updater.endpoints = [];
+          fs.writeFileSync(file, JSON.stringify(config, null, 2));
+          JS
+          ./build.sh release --target x86_64-pc-windows-msvc
+
+      - name: Verify the installer and its installed binaries
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe' |
+            Select-Object -First 1
+          if (-not $setup) { throw 'The installer was not built.' }
+          $process = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)." }
+          $paths = @((Join-Path $env:LOCALAPPDATA 'JARVIS'), (Join-Path $env:ProgramFiles 'JARVIS'))
+          $app = Get-ChildItem -Path $paths -Filter roamies.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw 'The installed executable is missing.' }
+          $launcherOutput = & cmd.exe /d /c '..\..\JARVIS-Launcher.cmd --check'
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows launcher could not locate the installed app.' }
+          if (($launcherOutput | Select-Object -First 1).Trim('"') -ne $app.FullName) { throw "The launcher resolved '$launcherOutput' instead of '$($app.FullName)'." }
+          $required = @('roamies-node.exe', 'roamies-voice.exe', 'roamies-hands.exe', 'onnxruntime.dll',
+            'sidecar/sidekick.mjs', 'sidecar/agentrun.mjs', 'sidecar/node_modules/playwright-core/package.json')
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path $app.DirectoryName $_)) }
+          if ($missing) { throw "Missing installed files: $($missing -join ', ')" }
+          & (Join-Path $app.DirectoryName 'roamies-hands.exe') --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows hands helper failed its self-test.' }
+          & (Join-Path $app.DirectoryName 'roamies-voice.exe') --test-ort
+          if ($LASTEXITCODE -ne 0) { throw 'The Windows voice helper failed its ONNX self-test.' }
+          New-Item -ItemType Directory -Force 'installer' | Out-Null
+          Copy-Item $setup.FullName 'installer/JARVIS-Windows-x64-Setup.exe'
+          Copy-Item '..\..\JARVIS-Launcher.cmd' 'installer/JARVIS-Launcher.cmd'
+          $hash = Get-FileHash 'installer/JARVIS-Windows-x64-Setup.exe' -Algorithm SHA256
+          Set-Content 'installer/SHA256.txt' "$($hash.Hash.ToLower())  JARVIS-Windows-x64-Setup.exe"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: JARVIS-Windows-x64
+          path: showcase/tauri/installer/
+          if-no-files-found: error
+          retention-days: 30

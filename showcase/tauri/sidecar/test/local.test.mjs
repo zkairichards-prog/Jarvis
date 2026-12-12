@@ -144,7 +144,7 @@ forgetLocal('ollama');
 assert.deepEqual(getModelsForProvider('local'), []);
 
 // What each server's row says.
-assert.match(noModelsNote(OLLAMA, 3), /ollama pull qwen3-vl:8b/);
+assert.match(noModelsNote(OLLAMA, 3), /ollama pull qwen3-vl:4b-instruct/);
 assert.match(noModelsNote(LMSTUDIO, 2), /None of the models in LM Studio can see images/);
 assert.match(noModelsNote(LMSTUDIO, 0), /no models yet/);
 assert.match(noModelsNote(gpu, 2), /GPU box.*Its models can see images/);

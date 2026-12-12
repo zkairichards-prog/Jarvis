@@ -25,6 +25,11 @@ const CONNECTION = [
   ['use_connection', { server: 'mail', tool: 'send_email', args: '{"to":"ken@example.com"}' }],
   ['finish', { outcome: 'One new email, from Ana.', report: 'One new email, from Ana: lunch on Friday?' }],
 ];
+const DEVELOPER = [
+  ['plan', { now: 'Updating a code file' }],
+  ['write_file', { path: 'app.mjs', content: 'export const answer = 42;\n' }],
+  ['finish', { outcome: 'Updated one code file.', report: 'Updated app.mjs in the isolated worktree.' }],
+];
 
 export default class FakeAgent {
   constructor(o) { this.o = o; this.running = false; }
@@ -35,7 +40,7 @@ export default class FakeAgent {
     async function* run() {
       o.running = true;
       let i = 0;
-      for (const [name, args] of /connections \(apps and services/.test(o.o.system) ? CONNECTION : /wants an answer, not a file/.test(o.o.system) ? ANSWER : STEPS) {
+      for (const [name, args] of /connections \(apps and services/.test(o.o.system) ? CONNECTION : /isolated Git worktree/.test(o.o.system) ? DEVELOPER : /wants an answer, not a file/.test(o.o.system) ? ANSWER : STEPS) {
         const id = `t${++i}`;
         yield { type: 'tool_call_start', toolCallId: id, name, args };
         let isError = false, result;

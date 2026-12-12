@@ -111,6 +111,7 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             let Some(w) = resolve("front") else { out(o) };
             o["app"] = w.app.clone().into();
             o["exe"] = w.exe.clone().into();
+            o["window"] = w.id.into();
             let title = if win::front_pid() == Some(w.pid) { win::front_title() } else { w.title.clone() };
             if !title.is_empty() {
                 o["title"] = title.into();

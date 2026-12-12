@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
+import { AGENT_TYPES, DESKTOP_TOOLS, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
 import { checkLink, checkOpen, checkRead, checkWrite } from '../safety.mjs';
 
 const day = new Date(2026, 10, 13, 14, 5);
@@ -30,13 +30,21 @@ for (const t of ['what is an AI agent?', 'how do I create an agent in LangChain'
   assert.ok(!wantsAgent(t), `not a request for one: ${t}`);
 
 // Tools: never the screen or the user's lists.
-const all = ['take_screenshot', 'read_file', 'write_file', 'run_command', 'web_search', 'web_fetch', 'list_files', 'search_files', 'draw', 'act_in_app', 'open', 'remember_commitment'].map((name) => ({ name }));
+const all = ['take_screenshot', 'list_windows', 'read_window', 'read_file', 'write_file', 'run_command', 'web_search', 'web_fetch', 'list_files', 'search_files', 'draw', 'act_in_app', 'open', 'remember_commitment'].map((name) => ({ name }));
 for (const type of AGENT_TYPES) {
   const names = toolsFor(type, all).map((t) => t.name);
   assert.deepEqual(names.sort(), ['list_files', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
   assert.ok(!names.some((n) => SCREEN_TOOLS.includes(n)));
 }
 assert.deepEqual(toolsFor('hacker', all), [], 'an unknown type gets nothing');
+assert.deepEqual(toolsFor('maker', all, { computerEnabled: true }).map((t) => t.name).filter((n) => DESKTOP_TOOLS.includes(n)).sort(),
+  ['act_in_app', 'list_windows', 'read_window', 'take_screenshot'], 'desktop tools are added only to explicitly enabled agents');
+assert.match(agentSystem('maker', { dir: '/tmp/agent' }), /You can't see or control the desktop/);
+assert.match(agentSystem('maker', { dir: '/tmp/agent', computerEnabled: true }), /actual Windows\/macOS\/Linux session/);
+const developerPrompt = agentSystem('maker', { dir: '/tmp/agent', returns: 'answer', developerWorkspace: true, workspaceDir: '/tmp/isolated-worktree' });
+assert.match(developerPrompt, /isolated Git worktree/);
+assert.match(developerPrompt, /Do not commit, merge, push, publish, alter permissions or credentials, weaken safety gates/);
+assert.match(developerPrompt, /Do not run tests, builds, installers, or package scripts/);
 
 // The live state: working and waiting ones always, ended ones for a day, newest first, with ids.
 {
@@ -117,14 +125,17 @@ for (const type of AGENT_TYPES) {
   assert.match(s, /~\/Desktop/);
 }
 assert.match(agentSystem('organizer', { dir: '/x' }), /one yes for all of it/);
+assert.match(agentSystem('maker', { dir: '/x' }), /When a tool fails, use the error to diagnose the cause[\s\S]*Do not repeat an identical failed call[\s\S]*Never retry around a permission block or human check/);
 // Research goes through the web tools, which need no yes, never through curl in run_command, which does.
-for (const type of AGENT_TYPES) assert.match(agentSystem(type, { dir: '/x' }), /web_search[^\n]*web_fetch \(offset continues a long page\); never curl or wget/);
+for (const type of AGENT_TYPES) assert.match(agentSystem(type, { dir: '/x' }), /web_search[^\n]*browser_open[^\n]*browser_follow[^\n]*browser_read[^\n]*web_fetch[^\n]*never curl or wget/);
 assert.ok(!/files\/notes\.md/.test(agentSystem('researcher', { dir: '/x' })), 'a researcher answers by default');
 assert.match(agentSystem('researcher', { dir: '/x', returns: 'files' }), /files\/notes\.md/);
 assert.match(agentSystem('researcher', { dir: '/x', userName: 'Ken' }), /Ken wants an answer, not a file[^\n]*use files\/ only if the brief asks for a file/);
 assert.match(agentSystem('organizer', { dir: '/x' }), /work\/plan\.md[^\n]*report says what moved where; place is the folder you tidied/);
 assert.match(agentSystem('maker', { dir: '/x', userName: 'Ken' }), /Ken asked for something made/);
 assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is what you found or did/);
+assert.ok(!agentSystem('researcher', { dir: '/x' }).includes('separate browser profile is enabled'), 'authenticated browsing stays off by default');
+assert.match(agentSystem('researcher', { dir: '/x', browserEnabled: true }), /The user enters sign-in details directly[\s\S]*Never request credentials[\s\S]*CAPTCHA or other human checks/);
 
 // The inbox: untold news, asks first; stopped ones never; ended before this launch is old.
 {
@@ -240,7 +251,7 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   let allow = true, provider = 'anthropic';
   const config = {
     model: async () => ({ provider, model: 'm1', route: 'api' }), creds: async () => ({ accessToken: 'k', accountId: 'acc' }),
-    allowActions: () => allow, image: () => ({ type: 'image', mediaType: 'image/png', data: Buffer.from('png').toString('base64') }),
+    allowActions: () => allow, allowBackgroundBrowser: () => true, image: () => ({ type: 'image', mediaType: 'image/png', data: Buffer.from('png').toString('base64') }),
     open: async (p) => opened.push(p), reveal: async (p) => revealed.push(p),
   };
   // macOS keeps temp folders under /private/var, a system path to checkOpen: the rule sees them under a plain home.
@@ -267,6 +278,10 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(startMsg.model.model, 'm1');
   assert.equal(startMsg.content.filter((p) => p.type === 'image').length, 2, 'pictures ride along');
   assert.equal(startMsg.agent.returns, 'files', 'a maker returns files');
+  assert.equal(startMsg.agent.browserEnabled, true, 'explicit browser preference is passed to the isolated worker');
+  mgr.setBackgroundBrowser(false);
+  assert.deepEqual(c.sent.at(-1), { t: 'browser_allow', on: false }, 'turning browser permission off reaches active workers');
+  mgr.setBackgroundBrowser(true);
   assert.equal(mgr.get(a.id).told, true, 'nothing to tell while it works');
   assert.match(startMsg.content[0].text, /Make a landing page for Woof Co\./);
   assert.equal(lastOf('launch').agent.id, a.id);
@@ -401,6 +416,28 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(fs.readFileSync(path.join(desk, 'card 2.txt'), 'utf8'), 'made');
   assert.ok(await mgr.openFile(g.id, path.join(desk, 'card 2.txt')), 'its delivered copy opens too');
   await assert.rejects(mgr.start({ type: 'maker', title: 'x', brief: 'x', deliver_to: '~/.ssh' }), /Can't deliver/);
+  // An emergency stop covers live and pending launches without disabling future manual work.
+  const active = await mgr.start({ type: 'maker', title: 'Active work', brief: 'Make a card.' });
+  const activeChild = children.at(-1);
+  activeChild.emit('message', { t: 'ask', id: 'approval', question: 'Allow this action?' });
+  const snapshot = mgr.snapshots().find((task) => task.id === active.id);
+  assert.equal(snapshot.state, 'waiting');
+  assert.ok(snapshot.approval);
+  assert.equal(mgr.answerApproval(active.id, 'stale', true), false);
+  assert.equal(mgr.answerApproval(active.id, snapshot.approval, false), true);
+  activeChild.emit('message', { t: 'ask', id: 'next-approval', question: 'Allow another action?' });
+  assert.equal(mgr.answerApproval(active.id, snapshot.approval, true), false);
+  const childCount = children.length;
+  const pending = mgr.start({ type: 'maker', title: 'Pending launch', brief: 'Make a card.' });
+  mgr.emergencyStop();
+  assert.equal(mgr.answer(active.id, true), false);
+  assert.equal(mgr.snapshots().find((task) => task.id === active.id).approval, null);
+  assert.deepEqual(activeChild.signals, ['SIGTERM']);
+  await assert.rejects(pending, /launch cancelled by emergency stop/);
+  assert.equal(children.length, childCount);
+  await until(() => mgr.get(active.id).state === 'stopped');
+  assert.equal(mgr.get(active.id).reason, 'Emergency stop');
+
   // Next launch: one still marked working was cut off when Roamies closed.
   const live = await mgr.start({ type: 'maker', title: 'Cut off', brief: 'x' });
   mgr.stopAll();
@@ -464,9 +501,12 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(mgr.get(b.id).request, undefined);
   // A scheduled job's run belongs to no turn: whatever they last said never rides into its brief.
   said = 'remind me to call mum';
-  const sch = await mgr.start({ type: 'researcher', title: 'News', brief: 'Sum up the news.', scheduled: true });
+  const scheduledClaimId = 'claim-123';
+  const sch = await mgr.start({ type: 'researcher', title: 'News', brief: 'Sum up the news.', scheduled: true, scheduledClaimId });
   assert.equal(children[2].sent[0].content, 'Brief from Ken:\nSum up the news.');
   assert.equal(mgr.get(sch.id).request, undefined);
+  assert.equal(mgr.get(sch.id).scheduledClaimId, scheduledClaimId);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(sch.dir, '.agent.json'), 'utf8')).scheduledClaimId, scheduledClaimId, 'restart recovery can match a claim to its persisted agent');
   // The news quotes what was asked
   children[0].emit('message', { t: 'finish', result: { outcome: 'Made the page', files: [], report: null } });
   children[0].emit('message', { t: 'end', ok: true }); children[0].emit('close', 0, null);

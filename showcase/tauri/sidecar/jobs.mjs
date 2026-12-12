@@ -1,7 +1,7 @@
 // Scheduled jobs: work a background agent does on a schedule ("every weekday at 8, sum up the tech news"), unlike a
 // reminder, which is only a nudge. Kept in ~/Roamies/Data/jobs.json on this computer only (never synced), so two
 // computers never run the same job twice. Runs missed while the computer slept come back as one catch-up run.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AGENT_TYPES, RETURNS } from './agents.mjs';
 import { DIR, nextOccurrence, parseDue, parseRepeat, readJson, repeatLabel, writeJson } from './store.mjs';
@@ -23,8 +23,8 @@ const find = (id) => load().jobs.find((j) => j.id === String(id));
 
 // due: a time parseDue reads, or ms. Unreadable or missing → an Error that says how to write it.
 function dueOf(due, now) {
-  const ms = typeof due === 'number' ? due : parseDue(due, now);
-  if (ms === undefined) throw new Error(`Couldn't read the time "${due}". Use "in 10m", YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
+  const ms = due === 'now' ? now : typeof due === 'number' ? due : parseDue(due, now);
+  if (ms !== null && !Number.isFinite(ms)) throw new Error(`Couldn't read the time "${due}". Use "in 10m", YYYY-MM-DDTHH:mm or YYYY-MM-DD.`);
   if (ms == null) throw new Error('A job needs due: the first time it should run.');
   return ms;
 }
@@ -60,11 +60,11 @@ export async function updateJob(id, { paused, due, repeat, title, brief } = {}, 
   if (!j) return null;
   if (title !== undefined && String(title).trim()) j.title = String(title).trim().slice(0, 60);
   if (brief !== undefined && String(brief).trim()) j.brief = String(brief).trim().slice(0, 8000);
-  if (due !== undefined) { j.due = dueOf(due, now); if (j.repeat) j.repeatFrom = j.due; }
+  if (due !== undefined) { j.due = dueOf(due, now); j.claim = null; if (j.repeat) j.repeatFrom = j.due; }
   if (repeat !== undefined) {
     const r = repeat === 'none' ? null : repeatOf(repeat);
     if (r && j.due == null) j.due = now; // a finished one-off made to repeat starts again now
-    j.repeat = r?.spec ?? null; j.repeatFrom = r ? j.due : null;
+    j.repeat = r?.spec ?? null; j.repeatFrom = r ? j.due : null; j.claim = null;
     if (r) j.due = j.repeatFrom = firstOn(r, j.due);
   }
   if (paused !== undefined) {
@@ -94,27 +94,66 @@ export function nextJobDue() {
   return t.length ? Math.min(...t) : null;
 }
 
-/** The jobs whose time has come. A repeating one moves on to its next time after `now` (runs missed meanwhile are
- *  skipped, so there's one catch-up run, never a stack of them); a one-off is left with no next time. */
-export async function takeDueJobs(now = Date.now()) {
-  const due = load().jobs.filter((j) => !j.paused && j.due != null && j.due <= now);
+/** Claim due jobs durably before launch; recovery decides whether to retry or attach an already-started agent. */
+export async function takeDueJobs(now = Date.now(), { limit = Infinity, eligible = () => true } = {}) {
+  const due = load().jobs.filter((j) => !j.paused && !j.claim && j.due != null && j.due <= now && eligible(j))
+    .sort((a, b) => a.due - b.due || a.createdAt - b.createdAt).slice(0, limit);
   if (!due.length) return [];
-  const fired = due.map(copy);
+  const fired = [];
   for (const j of due) {
+    const scheduledFor = j.due;
     const r = j.repeat ? parseRepeat(j.repeat) : null;
-    j.due = r ? nextOccurrence(r.rule, j.repeatFrom ?? j.due, now) : null;
+    const nextDue = r ? nextOccurrence(r.rule, j.repeatFrom ?? j.due, now) : null;
+    j.claim = { id: randomUUID(), scheduledFor, nextDue, claimedAt: now };
+    j.due = nextDue;
+    fired.push(copy(j));
   }
   await save();
   return fired;
 }
 
+/** Restore a claim when launch never occurred. Preserve changes made while it was being dispatched. */
+export async function deferJob(claimed) {
+  const j = find(claimed.id);
+  if (!j || !claimed.claim?.id || j.claim?.id !== claimed.claim.id || j.due !== claimed.claim.nextDue
+    || j.repeat !== claimed.repeat || j.repeatFrom !== claimed.repeatFrom) return false;
+  j.due = claimed.claim.scheduledFor;
+  j.claim = null;
+  await save();
+  return true;
+}
+
+/** Recover claims after a restart, retrying only if no matching agent was persisted before launch. */
+export async function recoverClaims(agents = []) {
+  const byClaim = new Map(agents.filter((a) => a?.scheduledClaimId).map((a) => [a.scheduledClaimId, a]));
+  let changed = false;
+  for (const j of load().jobs) {
+    const c = j.claim;
+    if (!c?.id) continue;
+    const a = byClaim.get(c.id);
+    if (a) {
+      if (j.lastAgentId !== a.id) { j.lastAgentId = a.id; j.lastRunAt = a.started ?? c.claimedAt; j.runs = (j.runs ?? 0) + 1; }
+      j.lastError = ['stopped', 'failed'].includes(a.state) ? `Previous run ${a.state}; review it and run again if needed.` : null;
+      j.claim = null;
+      changed = true;
+    } else if (j.due === c.nextDue) {
+      j.due = c.scheduledFor;
+      j.claim = null;
+      changed = true;
+    }
+  }
+  if (changed) await save();
+  return changed;
+}
+
 /** A run started (agentId) or couldn't (error). Doesn't touch the schedule: "run now" leaves the next time as it was. */
-export async function markRun(id, { agentId = null, error = null } = {}, now = Date.now()) {
+export async function markRun(id, { agentId = null, error = null, claimId = null } = {}, now = Date.now()) {
   const j = find(id);
   if (!j) return null;
   j.lastRunAt = now; j.runs = (j.runs ?? 0) + 1;
   if (agentId) j.lastAgentId = agentId;
   j.lastError = error ? String(error).slice(0, 200) : null;
+  if (claimId && j.claim?.id === claimId) j.claim = null;
   await save();
   return copy(j);
 }

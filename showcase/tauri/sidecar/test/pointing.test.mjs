@@ -19,7 +19,7 @@ console.log('screenshot coordinate tests: passed');
 
 // Regression: after navigating, id 70 was a pinned post instead of SETTINGS, so Sidekick pointed at the wrong thing.
 {
-  const { rematch, sameBounds } = await import('../pointing.mjs');
+  const { rematch, sameBounds, screenDrift } = await import('../pointing.mjs');
   const read = [
     { id: 69, role: 'link', label: 'Members', bounds: [1100, 560, 80, 20] },
     { id: 70, role: 'button', label: 'SETTINGS', bounds: [1060, 620, 230, 40] },
@@ -40,6 +40,16 @@ console.log('screenshot coordinate tests: passed');
   const two = [{ id: 1, role: 'button', label: 'SETTINGS', bounds: [10, 10, 50, 20] }, { id: 2, role: 'button', label: 'SETTINGS', bounds: [1070, 640, 230, 40] }];
   assert.equal(rematch(settings, two, 70)?.id, 2, 'nearest match wins');
   assert.ok(sameBounds([0, 39, 1800, 1066], [0, 40, 1800, 1066]) && !sameBounds([0, 39, 1800, 1066], [200, 39, 1800, 1066]));
+
+  const view = (prefix, n = 10) => ({ win: 7, title: 'Dashboard', controls: Array.from({ length: n }, (_, i) => ({ role: 'button', label: `${prefix} ${i}` })) });
+  const baseView = view('Save');
+  assert.equal(screenDrift(baseView, { ...baseView, controls: [...baseView.controls, { role: 'text', label: 'new toast' }] }), null, 'small changes keep the same screen context');
+  assert.match(screenDrift(view('Save'), { ...view('Save'), title: 'Confirm deletion' }).reason, /title changed/);
+  assert.match(screenDrift(view('Save'), view('Settings')).reason, /most visible controls or text changed/);
+  assert.match(screenDrift(view('Save'), { ...view('Save'), win: 8 }).reason, /active window changed/);
+  assert.equal(screenDrift({ win: 7, controls: [{ role: 'button', label: 'OK' }] }, { win: 7, controls: [{ role: 'button', label: 'Cancel' }] }), null, 'small views do not produce false alarms');
+  const textDrift = screenDrift({ win: 7, texts: Array.from({ length: 8 }, (_, i) => `paragraph ${i}`) }, { win: 7, texts: Array.from({ length: 8 }, (_, i) => `different ${i}`) });
+  assert.match(textDrift.reason, /most visible controls or text changed/);
   console.log('stale control id tests: passed');
 }
 

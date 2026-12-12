@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isRiskyClick, isYes, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -14,6 +14,11 @@ const cases = (label, fn, table) => {
   }
 };
 const cmd = (c) => classifyCommand(c, HOME);
+
+for (const label of ['Submit payment', 'Make public', 'Change password', 'Enable two-factor authentication', 'Send message', 'Delete file'])
+  assert.equal(isRiskyClick(label), true, `${label} must require explicit approval`);
+for (const label of ['Submit search', 'Open settings', 'Next page'])
+  assert.equal(isRiskyClick(label), false, `${label} should not create a needless approval prompt`);
 
 cases('command', cmd, [
   // Plain looking around: runs without asking.

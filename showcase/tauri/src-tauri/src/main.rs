@@ -2104,7 +2104,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         Some("onboarding") => open_onboarding(app, msg.get("mode").and_then(Value::as_str)),
         Some("keybinds") => {
-            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list")] {
+            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list"), (3, "emergency")] {
                 if let Some(accel) = msg.get(which).and_then(Value::as_str) {
                     if let Err(e) = set_hotkey(slot, accel) {
                         eprintln!("{which} shortcut {accel}: {e}");
@@ -2279,6 +2279,9 @@ fn main() {
             }
             if let Err(e) = set_hotkey(1, "Control+Alt+KeyA") {
                 eprintln!("could not register the area shortcut: {e}");
+            }
+            if let Err(e) = set_hotkey(3, "Control+Shift+F12") {
+                eprintln!("could not register the emergency stop shortcut: {e}");
             }
             #[cfg(target_os = "macos")]
             refresh_screen_notches();

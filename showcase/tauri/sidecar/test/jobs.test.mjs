@@ -29,11 +29,13 @@ assert.deepEqual(await J.takeDueJobs(at(2026, 11, 18, 7, 59)), [], 'not due yet'
 const fired = await J.takeDueJobs(at(2026, 11, 18, 8));
 assert.deepEqual(fired.map((j) => j.id), [daily.id]);
 assert.equal(J.getJob(daily.id).due, at(2026, 11, 19, 8), 'moved on to tomorrow');
+await J.markRun(daily.id, { agentId: 'aFirst', claimId: fired[0].claim.id }, at(2026, 11, 18, 8));
 
 // Asleep for three days: one catch-up run, then the next time still to come.
 const late = await J.takeDueJobs(at(2026, 11, 22, 10));
 assert.equal(late.length, 1, 'one catch-up run, not a stack');
 assert.equal(J.getJob(daily.id).due, at(2026, 11, 23, 8));
+await J.markRun(daily.id, { agentId: 'aLate', claimId: late[0].claim.id }, at(2026, 11, 22, 10));
 
 // Weekdays set on a Saturday starts on Monday.
 const wk = await J.addJob({ title: 'Inbox', brief: 'Check it.', due: at(2026, 11, 21, 8), repeat: 'weekdays', returns: 'answer' }, now);
@@ -48,7 +50,7 @@ assert.equal((await J.takeDueJobs(now + 999_000_000)).filter((j) => j.id === onc
 // Run now (markRun) records the run without moving the schedule.
 const before = J.getJob(daily.id).due;
 const ran = await J.markRun(daily.id, { agentId: 'a12' }, now);
-assert.equal(ran.due, before); assert.equal(ran.lastAgentId, 'a12'); assert.equal(ran.runs, 1);
+assert.equal(ran.due, before); assert.equal(ran.lastAgentId, 'a12'); assert.equal(ran.runs, 3);
 assert.equal((await J.markRun(daily.id, { error: 'Allow File Edits is off' }, now)).lastError, 'Allow File Edits is off');
 
 // Paused jobs never fire; resuming skips the times that went by.
@@ -72,6 +74,39 @@ assert.match(J.jobBrief(J.getJob(daily.id), 'Ken'), /scheduled job Ken set up \(
 assert.equal((await J.removeJob(once.id)).id, once.id);
 assert.equal(J.getJob(once.id), null);
 assert.equal(await J.updateJob('nope', { paused: true }), null);
+// Dispatch leaves other due jobs on disk and can put an unstarted claim back.
+const first = await J.addJob({ title: 'First queued', brief: 'Read the public report.', due: 'now' }, now);
+const second = await J.addJob({ title: 'Second queued', brief: 'Compare the public summaries.', due: now + 1 }, now);
+const claimedAt = now + 2;
+const [claimed] = await J.takeDueJobs(claimedAt, { limit: 1 });
+assert.equal(claimed.id, first.id);
+assert.equal(J.getJob(first.id).due, null);
+assert.equal(J.getJob(second.id).due, now + 1);
+assert.equal(await J.deferJob(claimed, claimedAt), true);
+const [eligible] = await J.takeDueJobs(claimedAt, { limit: 1, eligible: (j) => j.id !== first.id });
+assert.equal(eligible.id, second.id);
+assert.equal(J.getJob(first.id).due, now);
+await J.updateJob(second.id, { due: now + 5000 }, now);
+assert.equal(await J.deferJob(eligible, claimedAt), false);
+assert.equal(J.getJob(second.id).due, now + 5000);
+
+// A process restart recovers a claim that never reached an agent, but does not duplicate one already persisted.
+const retry = await J.addJob({ title: 'Recover queue', brief: 'Summarize the public release notes.', due: 'now' }, now);
+const [unstarted] = await J.takeDueJobs(claimedAt, { eligible: (j) => j.id === retry.id });
+assert.ok(unstarted.claim?.id, 'claim is persisted with a unique recovery key');
+assert.equal(J.getJob(retry.id).claim.id, unstarted.claim.id);
+assert.equal(await J.recoverClaims([]), true);
+assert.equal(J.getJob(retry.id).claim, null);
+assert.equal(J.getJob(retry.id).due, now, 'a job is restored when no agent saved the claim');
+
+const [started] = await J.takeDueJobs(claimedAt, { eligible: (j) => j.id === retry.id });
+assert.equal(await J.recoverClaims([{ id: 'aRecovered', scheduledClaimId: started.claim.id, started: claimedAt, state: 'stopped' }]), true);
+assert.equal(J.getJob(retry.id).claim, null);
+assert.equal(J.getJob(retry.id).due, null, 'a persisted agent is not started twice');
+assert.equal(J.getJob(retry.id).lastAgentId, 'aRecovered');
+assert.match(J.getJob(retry.id).lastError, /Previous run stopped/);
+assert.equal((await J.takeDueJobs(claimedAt, { eligible: (j) => j.id === retry.id })).length, 0);
+
 await flushWrites();
 assert.ok(fs.existsSync(path.join(DIR, 'jobs.json')), 'saved next to memory.json');
 console.log('jobs ok');

@@ -1,14 +1,15 @@
 // The agent's tools: screen capture, reading and working other apps (the "hands" helper), files, commands,
 // web pages and memory. Every file, command, URL and open goes through safety.mjs first.
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
-import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { parseSipsSize, readProblem, rematch, sameBounds, screenDrift, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
+import { createFormativeTool } from './formative.mjs';
 import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
@@ -331,13 +332,29 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
+export function createTools({ allowActions, computerAllowed = null, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, scopeRoot = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
+  const scopedRoot = scopeRoot ? realpathSync.native(scopeRoot) : null;
+  const scopedPath = (p) => {
+    const full = path.resolve(expand(at(p)));
+    if (!scopedRoot) return full;
+    let existing = full;
+    while (!existsSync(existing)) {
+      const parent = path.dirname(existing);
+      if (parent === existing) throw new Error('That path is outside this development workspace.');
+      existing = parent;
+    }
+    const actual = realpathSync.native(existing);
+    const resolved = path.join(actual, path.relative(existing, full));
+    const rel = path.relative(scopedRoot, resolved);
+    if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error('That path is outside this development workspace.');
+    return full;
+  };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
   let axNudged = 0;
   let lastShot = null; // how the latest screenshot's pixels map to screen points (see pointing.mjs)
-  let lastRead = null; // { win, controls } from the latest read_window, to catch ids that went stale
+  let lastRead = null; // latest in-memory screen view; action preflight catches a changed view before using it
   // Bumped for every new request: what was seen before it may be another page, tab or app by now.
   let turn = 0;
   // Risky clicks the user allowed this request, as "app|kind": one Allow covers that kind in that app until the next request.
@@ -352,9 +369,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     return toScreen(lastShot, x, y);
   }
   // The control that read_window listed at this id, wherever it is now.
-  async function liveControls(spec) {
-    // Only the controls: the page's text isn't needed to re-find ids.
-    const fresh = await hands('ui', spec, 'controls');
+  async function liveControls(spec, latest = null) {
+    // Reuse a preflight snapshot when available; otherwise only fetch controls for id rematching.
+    const fresh = latest ?? await hands('ui', spec, 'controls');
     const problem = readProblem(lastRead, fresh.window.id, turn);
     if (problem) throw new Error(problem);
     return (id) => {
@@ -365,6 +382,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   }
   async function hands(...args) {
     if (!CAN_RUN) throw new Error('This needs the Roamies app.');
+    if (computerAllowed && !computerAllowed()) throw new Error('Background computer access was switched off. Stop using the desktop tools and continue in another way.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked. Window commands move or focus things too; the read-only ones don't.
     const wmAction = args[0] === 'wm' ? (() => { try { return JSON.parse(args[1]).action; } catch { return null; } })() : null;
@@ -405,7 +423,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const texts = Array.isArray(res.texts) ? res.texts : res.texts ? [String(res.texts)] : [];
     const elsewhere = Array.isArray(res.elsewhere) ? res.elsewhere : res.elsewhere ? [String(res.elsewhere)] : [];
     const appName = win.app ?? t;
-    lastRead = { win: win.id, app: appName, controls, turn };
+    lastRead = { win: win.id, app: appName, title: win.title ?? '', controls, texts, turn };
     const others = (all?.windows ?? []).filter((w) => w.app === appName && w.id !== win.id).length;
     const head = `${appName}${win.title ? ` — ${win.title}` : ''}${others ? ` (front window; ${appName} has ${others} more, which draw with text also searches)` : ''}`;
     if (!controls.length && !texts.length) return `${head}\n${res.note || 'No accessibility tree was available and no text was read from it (OCR found nothing). Use take_screenshot and click_at, or click_text with the visible words.'}`;
@@ -414,8 +432,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   }
   // A yes/no in an input bubble. Stop (or the turn ending) counts as no.
   // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
-  async function confirm(question, ctx) {
-    if (skipAllow()) return true;
+  async function confirm(question, ctx, { force = false } = {}) {
+    if (skipAllow() && !force) return true;
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
     return isYes(answer);
   }
@@ -933,7 +951,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       },
       {
         name: 'act_in_app',
-        description: "Do things in another app: click, fill forms, pick from dropdowns and date pickers, scroll, press keys. Steps run in order: put a whole task in one call. {do:'click_text', text}: a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text}: one text field by its label, placeholder or id; replaces its text and checks it took (never click a label and type). {do:'choose', field, option}: an option in a dropdown, menu, type-to-search box or picker, however long the list (never scroll a list yourself). {do:'hover', text, near} (or id, or x, y): rests the pointer to show hidden controls (a ⋯ menu), then click_text what appears, in the same call. {do:'scroll', direction, amount, text or id}: only for content that loads as you scroll; to_end: true keeps going until a feed stops loading (things already on the page need no scrolling: click_text, fill and draw find them). {do:'click', id}; {do:'key', key} ('return', 'tab', 'escape'); {do:'type', text} only with the cursor already in a field; {do:'click_at', x, y} screenshot pixels, last resort; {do:'tab', text} (or workspace + index, or a control id) switches browser tabs through the browser itself, not by clicking the sidebar; {do:'workspace', name} switches a browser workspace and reports the tab it lands on; {do:'open_tab', url, workspace} opens a page there; {do:'close_tab', text|url|index, workspace} closes one; {do:'move_tab', text|url|index, workspace, to} moves one by reopening it there; {do:'workspace_create', name} and {do:'workspace_rename', workspace, name} change the workspace list; {do:'wait', seconds}. near: words from one item (its author, a post's first words) when many controls look alike (a Reply under every post). Dates: fill them as the page writes them (10/30/2026); if a calendar opens, choose the month and year, then click_text the day. Web addresses: use open, not the address bar; to search a site, open its search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). The result shows the window after the steps, with fresh ids and values: check it there, not with read_window. Every item on a long page: to_end if it loads more, one read_window, then one call doing every item with near; never survey a page by scrolling and screenshots. Never pay, send or delete unless asked for exactly that; pointing at a button isn't a request to click it. Delete, pay, send and sign-out clicks ask the user themselves, so when asked to click one, call this straight away instead of asking.",
+        description: "Do things in another app: click, fill forms, pick from dropdowns and date pickers, scroll, press keys. Before acting on a screen just read, it compares a fresh accessible view and stops with the current view if the window or most visible content changed; call read_window and choose a fresh target. Steps run in order: put a whole task in one call. {do:'click_text', text}: a link, button or tab by its visible words (no read_window needed). {do:'fill', field, text}: one text field by its label, placeholder or id; replaces its text and checks it took (never click a label and type). {do:'choose', field, option}: an option in a dropdown, menu, type-to-search box or picker, however long the list (never scroll a list yourself). {do:'hover', text, near} (or id, or x, y): rests the pointer to show hidden controls (a ⋯ menu), then click_text what appears, in the same call. {do:'scroll', direction, amount, text or id}: only for content that loads as you scroll; to_end: true keeps going until a feed stops loading (things already on the page need no scrolling: click_text, fill and draw find them). {do:'click', id}; {do:'key', key} ('return', 'tab', 'escape'); {do:'type', text} only with the cursor already in a field; {do:'click_at', x, y} screenshot pixels, last resort; {do:'tab', text} (or workspace + index, or a control id) switches browser tabs through the browser itself, not by clicking the sidebar; {do:'workspace', name} switches a browser workspace and reports the tab it lands on; {do:'open_tab', url, workspace} opens a page there; {do:'close_tab', text|url|index, workspace} closes one; {do:'move_tab', text|url|index, workspace, to} moves one by reopening it there; {do:'workspace_create', name} and {do:'workspace_rename', workspace, name} change the workspace list; {do:'wait', seconds}. near: words from one item (its author, a post's first words) when many controls look alike (a Reply under every post). Dates: fill them as the page writes them (10/30/2026); if a calendar opens, choose the month and year, then click_text the day. Web addresses: use open, not the address bar; to search a site, open its search URL (youtube.com/results?search_query=…) unless asked to use its box (then fill it and press return). The result shows the window after the steps, with fresh ids and values: check it there, not with read_window. Every item on a long page: to_end if it loads more, one read_window, then one call doing every item with near; never survey a page by scrolling and screenshots. Never pay, send or delete unless asked for exactly that; pointing at a button isn't a request to click it. Delete, pay, send and sign-out clicks ask the user themselves, so when asked to click one, call this straight away instead of asking.",
         parameters: z.object({
           target: z.string().optional(),
           // Steps sent as JSON text (or near-JSON, #240), or one step on its own, as some free models do (#159), are read
@@ -970,7 +988,20 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
           const firstClick = steps.findIndex((s) => ['click', 'click_text', 'hover'].includes(s.do));
           const upTo = firstClick < 0 ? steps.length : firstClick + 1;
           const spec = t === 'front' || t.startsWith('window:') ? t : `app:${t}`;
-          const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec) : null;
+          let preflight = null;
+          if (sameApp && lastRead?.win != null) {
+            // Compare a current app snapshot with the one the model reasoned from. If it changed, return the new
+            // visible view and let the model re-read/re-plan instead of acting on stale intent.
+            preflight = await hands('ui', lastRead.app ? `app:${lastRead.app}` : spec);
+            const freshWindow = preflight.window ?? {};
+            const drift = screenDrift(lastRead, { win: freshWindow.id, title: freshWindow.title, controls: preflight.controls, texts: preflight.texts });
+            if (drift) {
+              const freshApp = freshWindow.app ?? lastRead.app ?? asked;
+              const view = controlList(preflight.controls, preflight.texts).slice(0, 1200) || 'No accessible text is available.';
+              throw new Error(`The screen changed since the last read (${drift.reason}); I did not act. Current view in ${freshApp}${freshWindow.title ? ` — ${freshWindow.title}` : ''}:\n${view}\nCall read_window to inspect this view, then choose a fresh target.`);
+            }
+          }
+          const live = steps.slice(0, upTo).some((s) => s.id != null) ? await liveControls(spec, preflight) : null;
           // A point from an old screenshot can be in the wrong window: take a fresh one when it may not match.
           const wantsPoint = steps.some((s) => (s.do === 'click_at' || s.do === 'hover') && s.x != null && s.y != null);
           if (wantsPoint) {
@@ -1005,7 +1036,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
               if (!inThisPlan.has(kind) && !(key && allowedClicks.keys.has(key))) {
                 const where = appName === 'front' ? '' : ` in ${appName}`;
                 const covers = key ? ` Allow covers every "${kind}" click there for the rest of this request.` : '';
-                if (!(await confirm(`Click "${label}"${where}? It could delete, pay, send or sign out.${covers}`, ctx))) {
+                if (!(await confirm(`Click "${label}"${where}? It could delete data, spend money, send or publish something, or change account security.${covers}`, ctx, { force: true }))) {
                   throw new Error(`${userName} said no, so I didn't click "${label}" (nothing after it ran either).`);
                 }
                 inThisPlan.add(kind);
@@ -1041,8 +1072,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
             const appName = win.app ?? asked;
             const done = Array.isArray(res.done) ? res.done : [];
             const controls = Array.isArray(res.controls) ? res.controls : [];
-            if (!controls.length) return `In ${appName}: ${done.join(', ') || 'done'}.`;
-            lastRead = { win: win.id, app: appName, controls, turn };
+            const texts = Array.isArray(res.texts) ? res.texts : res.texts ? [String(res.texts)] : [];
+            lastRead = { win: win.id, app: appName, title: win.title ?? '', controls, texts, turn };
+            if (!controls.length) return `In ${appName}: ${done.join(', ') || 'done'}.${texts.length ? `\nText now visible: ${texts.join(' | ')}` : ''}`;
             return `In ${appName}: ${done.join(', ') || 'done'}.\nNow showing: ${win.title || appName}\n${controlList(controls, res.texts)}`;
           }
         },
@@ -1085,13 +1117,13 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     {
       name: 'read_file', description: 'Read a text file. Paths may start with ~. Files with passwords or keys (.ssh, .env, auth.json, keychains) are off limits.',
       parameters: z.object({ path: z.string() }),
-      execute: async ({ path: p }) => clip(await fs.readFile(allowed(checkRead(at(p), HOME)), 'utf8'), 60_000),
+      execute: async ({ path: p }) => clip(await fs.readFile(allowed(checkRead(scopedPath(p), HOME)), 'utf8'), 60_000),
     },
     {
       name: 'list_files', description: 'List the files and folders in a directory.',
       parameters: z.object({ dir: z.string() }),
       execute: async ({ dir }) => {
-        const ents = await fs.readdir(allowed(checkRead(at(dir), HOME)), { withFileTypes: true });
+        const ents = await fs.readdir(allowed(checkRead(scopedPath(dir), HOME)), { withFileTypes: true });
         return ents.slice(0, 300).map((e) => (e.isDirectory() ? e.name + '/' : e.name)).join('\n') + (ents.length > 300 ? `\n…and ${ents.length - 300} more` : '');
       },
     },
@@ -1099,7 +1131,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       name: 'search_files', description: `Search file contents under a specific folder for a text pattern (regex). Not your whole home folder: that trips macOS privacy prompts. To find files by name anywhere, use run_command with ${process.platform === 'darwin' ? 'mdfind' : LINUX ? 'find or locate' : 'dir /s'}.`,
       parameters: z.object({ pattern: z.string(), dir: z.string() }),
       execute: async ({ pattern, dir }) => {
-        const d = allowed(checkRead(at(dir), HOME, { recursive: true }));
+        const d = allowed(checkRead(scopedPath(dir), HOME, { recursive: true }));
         return clip(await searchText(pattern, d), 12_000);
       },
     },
@@ -1108,7 +1140,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       parameters: z.object({ path: z.string(), content: z.string() }), executionMode: 'sequential',
       execute: async ({ path: p, content }, ctx) => {
         if (!allowActions()) throw new Error(actionsOff);
-        p = at(p);
+        p = scopedPath(p);
         const exists = await fs.stat(expand(p)).then(() => true, () => false);
         const v = checkWrite(p, HOME, { exists, own });
         const f = allowed(v);
@@ -1250,7 +1282,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
     },
     ...(jobs ? [{
       name: 'schedule_job',
-      description: `Have a background agent do work at a set time, once or repeating ("every weekday at 8, sum up the tech news", "tomorrow at 9, check flight prices to Rome"). Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work and you pass on its report. title: 2 to 5 words. brief: complete and specific (it sees none of this conversation). due, repeat: as in remember_commitment (no repeat for a one-off). type, returns, subagent: as in send_agent (a researcher returning an answer suits most checks and summaries).`,
+      description: `Queue work for a background agent, once or repeating ("every weekday at 8, sum up the tech news", "tomorrow at 9, check flight prices to Rome"). Unlike remember_commitment (a nudge for ${userName} to do something themselves), the agent does the work and you pass on its report. title: 2 to 5 words. brief: complete and specific (it sees none of this conversation). due: "now" to queue it for the next available worker, or a time as in remember_commitment. Omit repeat for a one-off. Only queue work the user requested. type, returns, subagent: as in send_agent (a researcher returning an answer suits most checks and summaries).`,
       parameters: z.object({
         title: z.string().min(1).max(60), brief: z.string().min(1).max(8000), due: z.string().max(40), repeat: z.string().max(60).optional(),
         type: z.enum(['maker', 'researcher', 'organizer']).optional(), returns: z.enum(['files', 'answer']).optional(), subagent: z.string().max(40).optional(),
@@ -1258,6 +1290,7 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       execute: async (args) => {
         const j = await addJob(args);
         jobs.changed(j);
+        if (args.due === 'now' && !j.repeat) return `Queued ${j.id} "${j.title}" in Abilities → Routines. It can start when schedules, app actions, a model, and a worker are available.`;
         return `Scheduled ${j.id} "${j.title}": first run ${fmtWhen(j.due)}${j.repeat ? `, then ${repeatLabel(j.repeat)}` : ''}. It shows on the Abilities page's Routines tab.${allowActions() ? '' : ' Agents need "Allow File Edits & Commands", which is off: tell them it won\'t run until they turn it on.'}`;
       },
     }, {
@@ -1344,6 +1377,20 @@ A drawing stays until it's cleared, the window changes or the next one replaces 
       execute: async () => focus.stop(),
     }] : []),
   ];
+
+  if (CAN_RUN && (process.platform === 'darwin' || process.platform === 'win32')) {
+    tools.push(createFormativeTool({
+      open: (url) => tools.find((tool) => tool.name === 'open').execute({ target: url }),
+      front: frontNow, read: readWindow, ask, isYes, allowActions,
+      act: async (target, steps) => {
+        const window = Number(target.slice('window:'.length));
+        if (!Number.isSafeInteger(window) || window <= 0) throw new Error('Formative window ID is unavailable.');
+        agentChangesScreen();
+        const result = await hands('act', JSON.stringify({ window, steps }));
+        return `Action result: ${(result.done ?? []).join(', ')}\n${await readWindow(target)}`;
+      },
+    }));
+  }
 
   // What's in front, for the live state. Quick and never fails: '' if the helper is missing, slow or denied.
   async function whereNow() {

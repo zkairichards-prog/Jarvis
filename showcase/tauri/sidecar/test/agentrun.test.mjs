@@ -27,7 +27,7 @@ const mail = {
 };
 const mgr = createAgents({
   fork, root: agentsRoot(), userName: 'Ken', home: tmp, runner: fileURLToPath(new URL('../agentrun.mjs', import.meta.url)), safety: { checkRead, checkWrite, checkOpen },
-  config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, image: () => null, open: async () => {}, reveal: async () => {},
+  config: { model: async () => ({ provider: 'anthropic', model: 'fake', route: 'api' }), creds: async () => ({}), allowActions: () => true, allowBackgroundBrowser: () => true, image: () => null, open: async () => {}, reveal: async () => {},
     connections: { names: () => connections, tools: (s, q) => mail.tools(s, q), tool: (s, n) => mail.tool(s, n), trusted: () => false } },
   ui: ({ e }) => {
     events.push(e);
@@ -51,8 +51,9 @@ assert.deepEqual(log.filter((l) => l.isError), [], 'every tool call worked');
 assert.equal(a.dir, path.join(tmp, 'data', 'Roamies', 'Agents', a.folder), 'its folder is under ROAMIES_DATA_DIR');
 // What the model was given: its brief, only its tools, a prompt about its folder.
 assert.match(log[0].prompt, /Brief from Ken:\nMake a landing page for Woof Co\./);
-assert.deepEqual([...log[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
+assert.deepEqual([...log[0].tools].sort(), ['browser_click', 'browser_fill', 'browser_follow', 'browser_open', 'browser_read', 'finish', 'list_files', 'plan', 'read_file', 'run_command', 'search_files', 'web_fetch', 'web_search', 'write_file']);
 assert.ok(log[0].system.includes(`Your folder is ${a.dir}.`));
+assert.match(log[0].system, /separate browser profile is enabled[\s\S]*Never request credentials[\s\S]*CAPTCHA or other human checks/);
 // It asked once (the command), not for overwriting its own file.
 const asks = events.filter((e) => e.type === 'ask');
 assert.equal(asks.length, 1);
@@ -81,7 +82,7 @@ const endB = await doneB;
 const logB = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 assert.equal(endB.type, 'done', `${endB.agent.reason}\n${JSON.stringify(logB, null, 1)}`);
 assert.match(logB[0].system, /Ken wants an answer, not a file/);
-assert.deepEqual(logB.filter((l) => l.isError).map((l) => l.result), ['report is missing: they asked for an answer, so write what you found or did (answer first, plain text, under 1,200 characters).'], 'told what it got wrong, once');
+assert.deepEqual(logB.filter((l) => l.isError).map((l) => l.result), ['finish failed: report is missing: they asked for an answer, so write what you found or did (answer first, plain text, under 1,200 characters).\nRecovery: Use the tool description and this error to correct the arguments, changing only what is wrong; then verify the result.'], 'told what it got wrong and how to recover, once');
 assert.deepEqual(endB.agent.result.files, []);
 assert.deepEqual(endB.agent.result.place, { kind: 'url', name: 'example.com' });
 assert.deepEqual(fs.readdirSync(path.join(b.dir, 'files')), [], 'no file made just to have one');
@@ -108,6 +109,24 @@ assert.deepEqual(calls, [['mail', 'list_unread', { max: 5 }], ['mail', 'send_ema
 const connAsks = events.filter((e) => e.type === 'ask').slice(asksBefore);
 assert.equal(connAsks.length, 1, 'only sending asked');
 assert.match(connAsks[0].agent.ask.question, /^mail: send_email/);
+
+// A code-change agent can edit only its isolated worktree, with no shell, browser, desktop or account tools.
+const worktree = path.join(tmp, 'worktree');
+fs.mkdirSync(worktree);
+fs.writeFileSync(path.join(worktree, 'app.mjs'), 'export const answer = 0;\n');
+const selfEditRecord = path.join(tmp, 'self-edit.json');
+fs.writeFileSync(selfEditRecord, '{}');
+process.env.FAKE_LOG = path.join(tmp, 'fake-developer.log');
+const doneD = ended();
+const d = await mgr.start({ type: 'maker', title: 'Code update', brief: 'Set answer to 42.', returns: 'answer', workspaceDir: worktree, selfEditManifestPath: selfEditRecord });
+const endD = await doneD;
+const logD = fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+assert.equal(endD.type, 'done', `${endD.agent.reason}\n${JSON.stringify(logD, null, 1)}`);
+assert.match(logD[0].system, /isolated Git worktree/);
+assert.ok(logD[0].system.includes(worktree));
+assert.deepEqual([...logD[0].tools].sort(), ['finish', 'list_files', 'plan', 'read_file', 'search_files', 'write_file']);
+assert.equal(fs.readFileSync(path.join(worktree, 'app.mjs'), 'utf8'), 'export const answer = 42;\n');
+assert.ok(!fs.existsSync(path.join(d.dir, 'app.mjs')), 'code changes are not copied into the agent result folder');
 
 mgr.stopAll();
 fs.rmSync(tmp, { recursive: true, force: true });

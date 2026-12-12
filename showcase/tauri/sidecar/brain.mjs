@@ -1,11 +1,9 @@
 // Side calls next to the conversation: folding old turns into a summary, the memory pass that learns
 // lasting facts about the user, and the skill pass that keeps a how-to from a request that took many steps. One tool-less turn each, on the cheaper summary model, on this computer's
 // own sign-in. What comes back is redacted and checked before anything is stored.
-import { Agent } from '@kenkaiiii/gg-agent';
-import { REDACTION_MARKER, environmentSecrets, redactText } from '@kenkaiiii/gg-ai';
+import { REDACTION_MARKER, environmentSecrets, redactText, stream as streamModel } from '@kenkaiiii/gg-ai';
 import { getLowestThinkingLevel, getModel, getSummaryModel } from '@kenkaiiii/gg-core';
 import { ClaudeCodeAgent } from './claudecode.mjs';
-import { agentEvents } from './agentstream.mjs';
 
 const TIMEOUT_MS = 120_000;
 const TIER = { low: 0, medium: 1, high: 2 };
@@ -27,18 +25,26 @@ export function sideThinking(provider, model, cap) {
   return LEVELS.indexOf(cap) < LEVELS.indexOf(lowest) ? cap : lowest;
 }
 
-async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking }) {
+export async function once({ system, text, provider, model, cc, credsFor, cwd, signal, chatThinking, streamFn = streamModel }) {
   const thinking = sideThinking(provider, model, chatThinking);
-  const common = { model, system, tools: [], maxTurns: 1, thinking, signal };
-  const agent = cc
-    ? new ClaudeCodeAgent({ ...common, executable: cc.executable, env: cc.env, cwd })
-    : new Agent({
-      ...common, provider,
-      resolveCredentials: async () => { const c = await credsFor(model); return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) }; },
-      baseUrl: (await credsFor(model).catch(() => null))?.baseUrl,
+  let events;
+  if (cc) {
+    const agent = new ClaudeCodeAgent({ model, system, tools: [], maxTurns: 1, thinking, signal, executable: cc.executable, env: cc.env, cwd });
+    events = agent.prompt(text);
+  } else {
+    // Memory and summary work never needs tools. Call the provider transport directly
+    // instead of routing through the general-purpose agent framework.
+    const credentials = await credsFor(model);
+    events = streamFn({
+      provider, model, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
+      tools: [], thinking, signal,
+      ...(credentials?.accessToken ? { apiKey: credentials.accessToken } : {}),
+      ...(credentials?.accountId !== undefined ? { accountId: credentials.accountId } : {}),
+      ...(credentials?.baseUrl ? { baseUrl: credentials.baseUrl } : {}),
     });
+  }
   let out = '';
-  for await (const e of agentEvents(agent.prompt(text))) {
+  for await (const e of events) {
     if (e.type === 'text_delta') out += e.text;
     else if (e.type === 'error') throw e.error;
   }

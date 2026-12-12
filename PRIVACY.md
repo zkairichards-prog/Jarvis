@@ -33,6 +33,15 @@ key) receives:
 **Websites** that you or the agent open or fetch (for example with its `web_fetch` tool) receive the usual
 request a browser would send.
 
+**Optional signed-in background browsing:** when you turn on **Use a separate browser** under Abilities → Routines,
+JARVIS opens a dedicated Chrome or Edge profile. Sites receive the normal browser requests for pages and actions an
+agent takes there. The AI provider receives the task brief and page text needed to do that task, but the profile's
+cookies and passwords are not sent to the provider. Sign-in, verification-code and payment fields are blocked from
+agent entry; you type sign-in details directly in that browser window. CAPTCHA and other human checks are left to you.
+The profile, including site cookies, stays locally in `Roamies/Data/BackgroundBrowser/Profile`, separate from your
+normal browser. Turning the feature off prevents agents from using it but does not erase it; delete that folder if you
+want to clear its saved site sessions.
+
 **Search engines**: when the agent searches the web (its `web_search` tool) on a model from Anthropic, Anthropic
 runs the search. On other providers, or when that search fails, the search words go to DuckDuckGo and, if it
 doesn't answer, to Brave, Bing or Google.
@@ -42,6 +51,8 @@ When the agent uses one, it receives what that call needs (for example the text 
 words to search for), plus any key you gave it. A remote server is run by that service; one that runs on your
 computer can reach the internet like any program. Roamies itself never sends your conversation, memory or files
 to them on its own.
+
+If you set your own email address in Routines and explicitly enable **Send completion emails to me automatically**, a queued task-completion follow-up may send through a connected email service without another prompt only when its send tool exposes recipients and every detected To, CC, and BCC address matches your saved address. The address is held in the OS-protected secret store. The exception applies only during that queued follow-up; external recipients and other email sends still require approval. Email content and task details go to the connected mail service as needed.
 
 Each provider's own privacy policy applies to what is sent to it.
 
@@ -62,8 +73,8 @@ Each provider's own privacy policy applies to what is sent to it.
   your Keychain (macOS), with DPAPI (Windows) or in your keyring (Linux), and the passphrase itself isn't stored. Your
   sync service sees only encrypted files and random file names. Conversations, sign-ins and keys are never written
   there. Stop syncing in the panel to remove the key from this computer; the folder copy stays until you delete it.
-- The screen is captured only when Roamies answers something about your screen, or when you mark an area. On Linux
-  with Wayland it's taken through your desktop's screenshot portal; the copy the portal saves is deleted right away.
+- **Windows screen awareness (JARVIS development build):** active by default and pausable in Abilities → Routines or from the tray menu. It samples accessible text about every 3 seconds, or every second when you choose that rate. Common sign-in, credential, and financial windows are skipped. Only the latest snapshot stays in memory; screenshots and a screen history aren't saved. By default, the snapshot is sent to your selected AI provider only with your next request and is removed from the prompt before conversation data is saved. A separate **Analyze screen changes** switch is off by default. When you turn it on, changed, scrubbed accessible text is sent to your selected AI provider for a tool-less analysis, at most once every 30 seconds; this may count toward that provider's usage. It can give a brief heads-up but cannot operate the computer. Pause screen awareness to stop sampling and analysis. The feature pauses while Windows is locked or asleep. Apps that don't expose accessible text may provide little context.
+- Elsewhere, the screen is captured only when Roamies answers something about your screen, when you mark an area, or when you explicitly enable background desktop access and ask an agent to inspect an app. That background option can also let an agent operate the real desktop session, changing focus, pointer position, or text in an app; turning it off revokes that access from active agents. It is off by default. On Linux with Wayland it's taken through your desktop's screenshot portal; the copy the portal saves is deleted right away.
 
 ## What's stored on your computer
 
@@ -78,6 +89,7 @@ and stays on your computer:
 | `Data/logs/`             | activity logs: tool names, timings, errors and short snippets of tool results (such as a line of window or page text); text you type into apps or files is reduced to its length; kept 7 days. The app's own logs (`sidekick.log`, `sidekick-voice.log`, `sidekick-guide.log`) are here too |
 | `Data/usage.jsonl`       | token counts and timings only, never content                                       |
 | `Data/jobs.json`         | your scheduled jobs (never synced to another computer)                             |
+| `Data/BackgroundBrowser/Profile/` | the optional separate browser profile and its site sign-in cookies (never synced) |
 | `Data/mcp.json`          | your connections; their keys and tokens are kept with your other keys, not here   |
 | `Data/models/`           | the speech model, on Linux (on Windows it's in `%LOCALAPPDATA%\Roamies\models`)    |
 | `Skills/`                | the skills Roamies learned or you installed, one folder each with its `SKILL.md`   |

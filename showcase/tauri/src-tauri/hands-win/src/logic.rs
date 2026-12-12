@@ -236,6 +236,12 @@ pub fn fold(s: &str) -> String {
     s.to_lowercase().replace(['*', ':'], "").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Checks the entire requested value after the same case/whitespace normalization used for field labels.
+pub fn text_matches(actual: &str, expected: &str) -> bool {
+    let expected = fold(expected);
+    expected.is_empty() || fold(actual).contains(&expected)
+}
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -284,6 +290,9 @@ fn risky_words() -> Vec<String> {
     let mut v: Vec<String> = [
         "delete", "remove", "erase", "destroy", "wipe", "reset", "deactivate", "unsubscribe", "pay", "purchase", "buy", "checkout", "check out",
         "send", "transfer", "withdraw", "uninstall", "empty trash", "discard", "sign out", "log out", "logout", "format", "revoke", "publish",
+        "submit application", "submit post", "submit message", "submit order", "submit payment", "make public", "share publicly", "grant access", "accept terms",
+        "sign contract", "sign agreement", "change password", "change my password", "change your password", "change email", "change security", "change privacy",
+        "enable 2fa", "disable 2fa", "enable two-factor", "disable two-factor", "remove 2fa", "remove two-factor", "add 2fa",
         "eliminar", "borrar", "pagar", "comprar", "enviar", "cerrar sesion", "cerrar sesión", "supprimer", "effacer", "payer", "acheter", "envoyer",
         "se deconnecter", "se déconnecter", "deconnexion", "déconnexion", "loschen", "löschen", "entfernen", "bezahlen", "kaufen", "senden",
         "abmelden", "excluir", "apagar", "terminar sessao", "terminar sessão", "elimina", "cancella", "paga", "acquista", "invia", "esci",
@@ -786,6 +795,8 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("typing after a click in an app that hides its fields", may_type(false, Some(CT_WINDOW), true) && may_type(false, Some(CT_PANE), true)),
         ("a character types as one key down and up", unicode_strokes('ü') == vec![(0xFC, false), (0xFC, true)]),
         ("an emoji's two halves go down together, then up", unicode_strokes('\u{1F600}') == vec![(0xD83D, false), (0xDE00, false), (0xD83D, true), (0xDE00, true)]),
+        ("typed text verifies the full value, ignoring whitespace differences", text_matches("start  several\nwords  end", "several words end")),
+        ("a matching first 40 characters does not hide a missing tail", !text_matches(&format!("{} missing", "a".repeat(40)), &format!("{} expected", "a".repeat(40)))),
         ("no typing in such an app without a click first", !may_type(false, Some(CT_WINDOW), false)),
         ("no typing on a web page outside a field, even after a click", !may_type(false, Some(CT_DOCUMENT), true)),
         ("typing in a real text field", may_type(true, Some(CT_EDIT), false)),

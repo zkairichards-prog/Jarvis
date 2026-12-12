@@ -432,11 +432,16 @@ pub fn set_value(el: &IUIAutomationElement, text: &str) -> bool {
 }
 /// What a field shows now: its value, else its document text.
 pub fn value(el: &IUIAutomationElement) -> String {
+    value_limit(el, 4_000)
+}
+/// Reads more than the normal display limit when an input action needs to verify a longer paste/type.
+pub fn value_limit(el: &IUIAutomationElement, max_chars: usize) -> String {
     unsafe {
         if let Ok(v) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|p| p.CurrentValue()) {
             return v.to_string();
         }
-        if let Ok(t) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).and_then(|p| p.DocumentRange()).and_then(|r| r.GetText(4000)) {
+        let limit = max_chars.clamp(1, 64_000) as i32;
+        if let Ok(t) = el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).and_then(|p| p.DocumentRange()).and_then(|r| r.GetText(limit)) {
             return t.to_string();
         }
         el.CurrentName().map(|n| n.to_string()).unwrap_or_default()
