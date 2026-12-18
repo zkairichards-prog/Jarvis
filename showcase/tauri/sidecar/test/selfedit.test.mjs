@@ -8,7 +8,7 @@ import { createTools } from '../tools.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-selfedit-'));
 const source = path.join(home, 'src');
-const dataRoot = path.join(home, 'Roamies', 'Data', 'Improvements');
+const dataRoot = path.join(home, 'JARVIS', 'Data', 'Improvements');
 fs.mkdirSync(source, { recursive: true });
 const git = (...args) => execFileSync('git', ['-C', source, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 git('init', '-q'); git('config', 'user.email', 'test@example.invalid'); git('config', 'user.name', 'JARVIS test');

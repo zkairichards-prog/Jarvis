@@ -23,8 +23,8 @@ function screenChange(previous, next) {
   };
 }
 
-export function createScreenWatch({ enabled = () => false, readFront, readWindow, onChange = () => {}, intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
-  let timer = null, busy = false, latest = null, stopped = false;
+export function createScreenWatch({ enabled = () => false, readFront, readWindow, onSample = () => {}, onChange = () => {}, intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
+  let timer = null, busy = false, latest = null, stopped = false, frontKey = '', lastReadAt = 0;
   const snapshot = () => latest && ({ ...latest });
   async function tick() {
     if (stopped || busy || !enabled()) return;
@@ -32,16 +32,22 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
     const startedAt = performance.now();
     try {
       const front = await readFront();
-      if (!front?.app) { if (latest) { latest = null; onChange(null); } return; }
+      if (!front?.app) { frontKey = ''; if (latest) { latest = null; onChange(null); } return; }
       // Skip lock/auth flows. Read-only UI Automation does not expose password control values,
       // but these common secure surfaces should not be inspected at all.
       const appTitle = `${front.app} ${front.title ?? ''}`;
       if (PRIVATE_SURFACE.test(appTitle)) {
-        latest = { at: now(), app: scrub(front.app), title: scrub(front.title), text: '', skipped: 'secure window' };
-        onChange(snapshot());
+        frontKey = '';
+        const skipped = { at: now(), app: scrub(front.app), title: scrub(front.title), text: '', skipped: 'secure window' };
+        if (latest?.skipped !== skipped.skipped || latest?.app !== skipped.app || latest?.title !== skipped.title) { latest = skipped; onChange(snapshot()); }
         return;
       }
+      // A changed foreground window triggers an immediate read. Refresh text periodically
+      // even in the same window to catch edits and page updates.
+      const keyNow = JSON.stringify([front.app, front.title ?? '', front.url ?? '']);
+      if (keyNow === frontKey && now() - lastReadAt < intervalMs) return;
       const ui = await readWindow();
+      frontKey = keyNow; lastReadAt = now();
       if (!enabled()) return;
       const labels = (ui?.controls ?? [])
         .filter((c) => !c.offscreen && !SECRET_TEXT.test(`${c.label ?? ''} ${c.role ?? ''}`))
@@ -57,6 +63,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
         latest = next;
         onChange({ ...next, change });
       } else if (latest) latest = next;
+      onSample(snapshot());
     } catch {
       // Permission issues or unsupported apps are transient; the next scheduled sample retries.
     } finally {
@@ -71,7 +78,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
   function schedule() {
     if (stopped) return;
     clearTimeout(timer);
-    if (!enabled()) { latest = null; onChange(null); return; }
+    if (!enabled()) { latest = null; frontKey = ''; lastReadAt = 0; onChange(null); return; }
     void tick();
   }
   function setEnabled() { schedule(); }
@@ -79,6 +86,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
     const value = Number(ms);
     if (!Number.isFinite(value) || value < 250) throw new RangeError('Screen watch interval must be at least 250 ms');
     intervalMs = value;
+    frontKey = '';
     if (enabled()) schedule();
     return intervalMs;
   }

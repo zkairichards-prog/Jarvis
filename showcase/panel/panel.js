@@ -1046,6 +1046,7 @@
         : 'Available in the Windows build when its desktop helper is installed.', null,
         state.screenAwareness.supported ? toggle('Screen awareness', 'Opt in to ongoing, local screen context. Pause it here whenever you want.', state.screenAwareness.on, () => act('screenawareness'), 'screenawareness') : null,
         state.screenAwareness.supported && state.screenAwareness.on ? toggle('Analyze screen changes', `Sends changed, scrubbed screen text to your selected AI model for a brief heads-up, at most once every ${Math.round((state.screenAnalysis?.minIntervalMs ?? 30000) / 1000)} seconds. It cannot use tools or take actions; provider usage may apply. Off by default.`, !!state.screenAnalysis?.on, () => act('screenanalysis'), 'screenanalysis') : null,
+        state.screenAwareness.supported && state.screenAwareness.on ? toggle('Local window image checks', 'Compare temporary window images locally at most every 15 seconds. Images are deleted after comparison and are never sent to a model.', !!state.screenFrames?.on, () => act('screenframes'), 'screenframes') : null,
         state.screenAwareness.supported && state.screenAwareness.on ? toggle('Check every second', 'Sample active-app text every second. Model analysis, when enabled, remains capped at once every 30 seconds.', state.screenAwareness.intervalMs === 1_000, () => act('screenwatchrate'), 'screenwatchrate') : null) : null,
       jobGroup(),
     ] };

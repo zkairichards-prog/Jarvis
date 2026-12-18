@@ -1,6 +1,22 @@
 {
   "updates": [
     {
+      "version": "0.1.71",
+      "date": "2026-12-17",
+      "items": [
+        {
+          "kind": "improved",
+          "title": "JARVIS task runtime",
+          "text": "Bounded parallel reads, short caching and atomic task checkpoints."
+        },
+        {
+          "kind": "new",
+          "title": "Local window image checks",
+          "text": "Optional temporary window images are compared locally every 15 seconds or less often."
+        }
+      ]
+    },
+    {
       "version": "0.1.70",
       "date": "2026-12-11",
       "items": [
@@ -1326,17 +1342,6 @@
           "kind": "new",
           "title": "Updates in the panel",
           "text": "When an update is ready, you'll see it at the top of the panel."
-        }
-      ]
-    },
-    {
-      "version": "0.1.30",
-      "date": "2026-11-09",
-      "items": [
-        {
-          "kind": "new",
-          "title": "Windows catches up",
-          "text": "On Windows, Roamies can now click and type for you, snap an area and circle things."
         }
       ]
     }

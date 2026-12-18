@@ -447,7 +447,7 @@ assert.match(agentSystem('researcher', { dir: '/x', browserEnabled: true }), /Th
   const again = mk();
   await again.loaded;
   assert.equal(again.get(live.id).state, 'stopped');
-  assert.equal(again.get(live.id).reason, 'Roamies closed');
+  assert.equal(again.get(live.id).reason, 'JARVIS closed before a checkpoint');
   assert.equal(again.get(a.id).title, 'Dog brand landing page', 'earlier agents are known again');
   again.stopAll();
   await tick();

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { askedLine, exactWords, userWordsBlock, withWords } from './quote.mjs';
-import { roamiesRoot } from './store.mjs';
+import { roamiesRoot, writeJson } from './store.mjs';
 import { withRole } from './subagents.mjs';
 import { inspectSelfEdit, prepareSelfEdit, rollbackSelfEdit, runSelfEditChecks } from './selfedit.mjs';
 
@@ -269,7 +269,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   let launchGeneration = 0;
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
-    id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
+    id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', checkpointAt: a.checkpointAt ?? null, tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
     workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working', afterDone: !!a.afterDone,
     ask: a.ask ? { question: a.ask.question } : null, reason: a.reason ?? null,
     result: a.result ? { outcome: a.result.outcome, needs_you: a.result.needs_you, files: a.result.files.map((f) => ({ name: f.name, rel: f.rel, what: f.what, dir: !!f.dir })),
@@ -280,7 +280,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const update = (a) => { if (pending.has(a.id)) return; pending.set(a.id, setTimeout(() => { pending.delete(a.id); if (agents.get(a.id) === a) tell('update', a); }, 300)); };
   const saveState = (a) => {
     const { workFrom, ...keep } = a;
-    return fs.promises.writeFile(path.join(a.dir, '.agent.json'), JSON.stringify({ ...keep, workMs: pub(a).workMs }, null, 2)).catch((e) => log('agent_save', { id: a.id, error: String(e.message) }));
+    return writeJson(path.join(a.dir, '.agent.json'), { ...keep, workMs: pub(a).workMs });
   };
   const stamp = (t) => `${dayOf(new Date(t))} ${clockOf(new Date(t))}`;
   async function record(a) {
@@ -301,7 +301,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       const a = await fs.promises.readFile(path.join(dirOf, name, '.agent.json'), 'utf8').then(JSON.parse, () => null);
       if (!a?.id || agents.has(a.id) || !AGENT_TYPES.includes(a.type)) continue;
       Object.assign(a, { dir: path.join(dirOf, name), folder: name, ask: null, workFrom: null });
-      if (a.state === 'working' || a.state === 'waiting') { a.state = 'stopped'; a.reason = 'Roamies closed'; a.ended = a.ended ?? now(); a.seen = true; a.told = true; await record(a); }
+      if (a.state === 'working' || a.state === 'waiting') { a.state = 'stopped'; a.reason = a.step ? `JARVIS closed after checkpoint: ${a.step}. Continue manually to review the current state.` : 'JARVIS closed before a checkpoint'; a.ended = a.ended ?? now(); a.seen = true; a.told = true; await record(a); }
       if (now() - (a.ended ?? a.started ?? 0) < 30 * 24 * 3600_000) agents.set(a.id, a);
     }
   })().catch((e) => log('agents_load', { error: String(e.message) }));
@@ -424,7 +424,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     else if (m.t === 'turn') {
       p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });
-    } else if (m.t === 'plan') { p.event = now(); a.step = one(m.text, 60); update(a); }
+    } else if (m.t === 'plan') { p.event = now(); a.step = one(m.text, 60); a.checkpointAt = now(); update(a); void saveState(a); }
     else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask,
       // and a connection's tool that deletes, sends or pays (always) still asks).

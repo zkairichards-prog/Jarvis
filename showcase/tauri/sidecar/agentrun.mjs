@@ -17,6 +17,7 @@ import { createAgentBrowser } from './agent-browser.mjs';
 import { backgroundBrowserProfile } from './browser-profile.mjs';
 import { checkMcpCall } from './safety.mjs';
 import { withProblemSolving } from './problem-solving.mjs';
+import { createTaskRuntime } from './task-runtime.mjs';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -146,7 +147,7 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
     },
   ];
   // A tool failure should lead to diagnosis and a different safe approach, not an identical retry loop.
-  const workingTools = withProblemSolving(tools);
+  const workingTools = createTaskRuntime(withProblemSolving(tools));
   leanTools(workingTools); // short schemas for the model (lean.mjs)
   if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();
