@@ -1,3 +1,4 @@
+import { parsePowerStatus, powerBudget } from './power-policy.mjs';
 // Small, on-demand resource snapshot for the Home status panel. No sampling loop or history is kept.
 const gb = (bytes) => Math.round((Number(bytes) || 0) / 1024 ** 3 * 10) / 10;
 const mb = (bytes) => Math.round((Number(bytes) || 0) / 1024 ** 2);
@@ -18,4 +19,4 @@ export function resourceSnapshot({ totalMemory, freeMemory, processRss, cpuCount
 }
 
 // New scheduled runs wait through severe memory pressure; they remain due and retry on the next scheduler tick.
-export const canStartScheduledWork = (snapshot) => snapshot?.pressure !== 'high';
+export const canStartScheduledWork = (snapshot, power = null) => snapshot?.pressure !== 'high' && (snapshot?.platform !== 'win32' || powerBudget(parsePowerStatus(power)).heavy);

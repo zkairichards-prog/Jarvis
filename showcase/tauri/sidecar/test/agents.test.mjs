@@ -446,8 +446,8 @@ assert.match(agentSystem('researcher', { dir: '/x', browserEnabled: true }), /Th
   fs.writeFileSync(path.join(live.dir, '.agent.json'), JSON.stringify({ ...json, state: 'working' }));
   const again = mk();
   await again.loaded;
-  assert.equal(again.get(live.id).state, 'stopped');
-  assert.equal(again.get(live.id).reason, 'JARVIS closed before a checkpoint');
+  assert.equal(again.get(live.id).state, 'paused');
+  assert.match(again.get(live.id).reason, /Paused after interruption/);
   assert.equal(again.get(a.id).title, 'Dog brand landing page', 'earlier agents are known again');
   again.stopAll();
   await tick();

@@ -1,3 +1,4 @@
+import { parsePowerStatus, powerBudget } from './power-policy.mjs';
 // Sidekick brain: a gg-agent Agent with tools whose calls drive the sidekick's animations.
 // Talks to the Tauri shell over stdio, one JSON object per line. stdout is the protocol, so all
 // logging goes to stderr. Auth is GG Coder's ~/.gg/auth.json, shared with the app and CLI.
@@ -729,8 +730,9 @@ const screenWatch = createScreenWatch({
   readFront: () => frontData(),
   readWindow: () => hands('ui', 'front'),
   exclusions: () => config.screenExclusions ?? [],
-  ocrEnabled: () => !!config.screenFrames && !busy && currentResources().pressure !== 'high',
-  readOcr: (front) => front.id ? hands('window-ocr', `window:${front.id}`) : null,
+  ocrEnabled: () => !!config.screenFrames && !busy && currentResources().pressure !== 'high' && (powerStatus.ac !== false || (powerStatus.percent ?? 0) > 20),
+  ocrIntervalMs: () => powerBudget(powerStatus).ocrIntervalMs,
+  readOcr: (front) => front.id ? hands('window-layout', `window:${front.id}`) : null,
   onChange: (s) => { watchedScreen = s; screenAnalyzer.observe(s); panel(); },
 
 });
@@ -768,6 +770,11 @@ tools.push({
 // Background agents (agents.mjs): each runs in its own process on the model picked when it starts.
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
+async function configResume(id, a) {
+  if (isYes(await ask({ placeholder: `Resume ${a.title}? Review its checkpoint and action journal first.`, choices: ['Resume', 'Cancel'] }))) {
+    await agents.resumeRun(id).catch(e => panelNote(e.message, true));
+  }
+}
 const agents = createAgents({
   fork, ui: (msg) => { ui(msg); panel(); }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => {
@@ -778,6 +785,7 @@ const agents = createAgents({
     }
   }, // a scheduled job's row shows how its last run went
   config: {
+    confirmResume: async (a) => isYes(await ask({ placeholder: `Resume ${a.title}? Review its checkpoint and action journal first. Uncertain actions will not be repeated.`, choices: ['Resume', 'Cancel'] })),
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, allowBackgroundBrowser: () => !!config.backgroundBrowser, allowBackgroundComputer: () => !!config.backgroundComputer, skipAllow: () => !!config.allowActions && !!config.skipAllow, confirm: async (opts, signal) => isYes(await ask(opts, signal)), image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
@@ -2461,6 +2469,16 @@ function panel() {
 let panelTab = null, panelMtab = null;
 function openPanel(tab, mtab = null) { panelTab = tab; panelMtab = mtab; send({ type: 'panel_show' }); if (panelOpen) panel(); }
 const panelNote = (text, bad = false, p = null) => panelOpen && send({ type: 'panel', msg: { kind: 'note', text, bad, ...(p ? linked(p) : {}) } });
+let powerStatus = { ac: null, percent: null };
+async function refreshPowerStatus() {
+  if (process.platform !== 'win32' || !HANDS_OK) return;
+  try { powerStatus = parsePowerStatus(await hands('power-status')); }
+  catch { powerStatus = { ac: null, percent: null }; }
+}
+if (process.platform === 'win32' && HANDS_OK) {
+  void refreshPowerStatus();
+  setInterval(() => void refreshPowerStatus(), 60000).unref();
+}
 const currentResources = () => resourceSnapshot({ totalMemory: os.totalmem(), freeMemory: os.freemem(), processRss: process.memoryUsage().rss, cpuCount: os.cpus().length, platform: process.platform });
 function panelState() {
   // The Model page's model is the user's default, never the one a heavy job is borrowing (that's hybrid.active).
@@ -2785,7 +2803,7 @@ async function onMenu(id, via) {
     if (!(process.platform === 'win32' && HANDS_OK) || !config.screenAwareness) return;
     config.screenFrames = !config.screenFrames;
     await saveConfig(); panel();
-    panelNote(config.screenFrames ? 'Local OCR enabled. When accessibility exposes no text or controls, Windows can read the window locally at most every 15 seconds.' : 'Local OCR paused.');
+    panelNote(config.screenFrames ? 'Local OCR enabled. When accessibility exposes no text or controls, Windows reads the window locally at a rate determined by power status.' : 'Local OCR paused.');
   }
   else if (id === 'screenanalysis') {
     if (!(process.platform === 'win32' && HANDS_OK) || !config.screenAwareness) { panelNote('Turn on Windows screen awareness first.', true); return; }
@@ -3349,6 +3367,11 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'login_item_status') onLoginStatus(m);
   else if (m.type === 'notch_screen') { notchScreen = !!m.on; notchUi(); voiceConfig(); menu(); }
   // The agents' corner: Stop, Allow / Don't allow, a file tile, Open folder, and closing a shelf or a failed row.
+  else if (m.type === 'agent_pause') agents.pause(String(m.id));
+  else if (m.type === 'agent_resume') {
+    const id = String(m.id), a = agents.get(id);
+    if (a?.state === 'paused') void configResume(id, a);
+  }
   else if (m.type === 'agent_stop') agents.stop(String(m.id));
   else if (m.type === 'agent_answer') agents.answer(String(m.id), m.allow === true);
   else if (m.type === 'agent_open') agents.openFile(String(m.id), String(m.path ?? '')).catch((e) => console.error('agent open', e));
@@ -3472,7 +3495,7 @@ async function jobTick() {
   await agents.loaded;
   await recoverClaims(agents.list());
   if (config.schedulesPaused) return;
-  if (!canStartScheduledWork(currentResources())) return;
+  if (!canStartScheduledWork(currentResources(), powerStatus)) return;
   const [job] = await takeDueJobs(Date.now(), { limit: 1, eligible: (j) => !jobBusy(j) });
   if (job) await runJob(job, { claimId: job.claim?.id ?? null });
 }

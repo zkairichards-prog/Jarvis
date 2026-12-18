@@ -1,3 +1,4 @@
+import { recoverRun, resumeBrief } from './job-recovery.mjs';
 // Background agents: a request like "send an agent to make me a landing page" runs as its own process
 // (agentrun.mjs) while the chat carries on. Each one works in its own folder under ~/JARVIS/Agents, shows as a row
 // in the overlay's corner (roamies/agent-home.js), and ends with a short result: one line and the files it made.
@@ -56,7 +57,7 @@ export const wantsAgent = (text) => { const t = String(text ?? ''); return !ASKS
 
 /** The Agents part of the live state: running and waiting ones, and those that ended in the last day. '' when none. */
 export function liveAgentsText(list, { now = Date.now(), userName = 'The user' } = {}) {
-  const shown = list.filter((a) => a.state === 'working' || a.state === 'waiting' || (a.ended && now - a.ended < 24 * 3600_000))
+  const shown = list.filter((a) => a.state === 'working' || a.state === 'waiting' || a.state === 'paused' || (a.ended && now - a.ended < 24 * 3600_000))
     .sort((a, b) => (b.started ?? 0) - (a.started ?? 0)).slice(0, 12);
   if (!shown.length) return '';
   const line = (a) => {
@@ -65,6 +66,7 @@ export function liveAgentsText(list, { now = Date.now(), userName = 'The user' }
     if (a.state === 'waiting') return `${head}waiting for ${userName}'s yes: "${a.ask?.question ?? ''}" (they can answer on its row, or tell you: answer_agent)`;
     const at = a.ended ? ` at ${clockOf(new Date(a.ended))}` : '';
     const told = a.told === false ? ' (not told yet)' : ' (told)';
+    if (a.state === 'paused') return `${head}paused for review: ${a.step || 'no checkpoint'}`;
     if (a.state === 'done') {
       const r = a.result ?? {}, files = (r.files ?? []).map((f) => f.name).slice(0, 6).join(', ');
       return `${head}done${at}${told}: ${r.outcome ?? ''}${files ? ` Files: ${files}.` : ''}${r.needs_you ? ` Needs ${userName}: ${r.needs_you}` : ''}`;
@@ -270,7 +272,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const running = () => [...agents.values()].filter((a) => a.state === 'working' || a.state === 'waiting');
   const pub = (a) => ({
     id: a.id, title: a.title, type: a.type, sub: a.subLabel ?? null, state: a.state, step: a.step ?? '', checkpointAt: a.checkpointAt ?? null, tool: a.tool ?? null, started: a.started, ended: a.ended ?? null,
-    workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working', afterDone: !!a.afterDone,
+    workMs: a.workMs + (a.state === 'working' && a.workFrom ? now() - a.workFrom : 0), live: a.state === 'working', turns: a.turns ?? 0, afterDone: !!a.afterDone,
     ask: a.ask ? { question: a.ask.question } : null, reason: a.reason ?? null,
     result: a.result ? { outcome: a.result.outcome, needs_you: a.result.needs_you, files: a.result.files.map((f) => ({ name: f.name, rel: f.rel, what: f.what, dir: !!f.dir })),
       place: a.result.place ? { kind: a.result.place.kind, name: a.result.place.name } : null } : null,
@@ -301,7 +303,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       const a = await fs.promises.readFile(path.join(dirOf, name, '.agent.json'), 'utf8').then(JSON.parse, () => null);
       if (!a?.id || agents.has(a.id) || !AGENT_TYPES.includes(a.type)) continue;
       Object.assign(a, { dir: path.join(dirOf, name), folder: name, ask: null, workFrom: null });
-      if (a.state === 'working' || a.state === 'waiting') { a.state = 'stopped'; a.reason = a.step ? `JARVIS closed after checkpoint: ${a.step}. Continue manually to review the current state.` : 'JARVIS closed before a checkpoint'; a.ended = a.ended ?? now(); a.seen = true; a.told = true; await record(a); }
+      if (recoverRun(a, now())) await record(a);
       if (now() - (a.ended ?? a.started ?? 0) < 30 * 24 * 3600_000) agents.set(a.id, a);
     }
   })().catch((e) => log('agents_load', { error: String(e.message) }));
@@ -474,7 +476,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     a.told = a.state === 'stopped';
     if (a.state === 'done' && a.deliverTo) await deliver(a);
     await record(a);
-    tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : 'gone', a);
+    tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : a.state === 'paused' ? 'update' : 'gone', a);
     log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs });
   }
   // A copy of each file it made goes where they asked; nothing there is overwritten.
@@ -491,6 +493,12 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     }
   }
 
+  function pause(id) { return stop(id, { state: 'paused', reason: 'Paused by you. Review the checkpoint before resuming.' }); }
+  async function resumeRun(id) {
+    const a = agents.get(String(id));
+    if (!a || a.state !== 'paused' || procs.has(a.id)) throw new Error('This run is not paused.');
+    return start({ type: a.type, title: a.title, brief: resumeBrief(a, 'User requested resume'), continue: a.id });
+  }
   function stop(id, { state = 'stopped', reason = 'Stopped by you' } = {}) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a || !p) return false;
@@ -560,6 +568,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a) throw new Error(`No agent ${id}. The ids are in the Agents part of the live state.`);
+    if (a.state === 'paused' && !p) throw new Error('Use resume_agent and review the checkpoint first.');
     if (p && (a.state === 'working' || a.state === 'waiting')) {
       p.child.send({ t: 'steer', text: withWords(message, userName, config.userWords?.()) });
       return `Passed on to ${a.id}. It takes it into account ${a.model?.route === 'claude-code' ? 'after its current turn' : 'right away'}.`;
@@ -649,6 +658,22 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       execute: async ({ id, message }) => steer(id, message),
     },
     {
+      name: 'pause_agent', description: 'Pause a background run. Its checkpoint and action journal are retained.',
+      parameters: z.object({ id: z.string().max(12) }),
+      execute: async ({ id }) => { if (!pause(id)) throw new Error('This agent is not running.'); return 'Pausing ' + id; },
+    },
+    {
+      name: 'resume_agent', description: 'Resume a paused run only after the user explicitly asks and reviews uncertain actions.',
+      parameters: z.object({ id: z.string().max(12) }),
+      execute: async ({ id }, ctx) => {
+        const a = agents.get(id);
+        if (!a || a.state !== 'paused') throw new Error('This run is not paused.');
+        const yes = await config.confirmResume?.(a, ctx);
+        if (!yes) throw new Error('Review and explicitly approve resuming this run first.');
+        await resumeRun(id); return 'Resumed ' + id;
+      },
+    },
+    {
       name: 'stop_agent', description: 'Stop a working agent. What it made so far stays in its folder.',
       parameters: z.object({ id: z.string().max(12) }),
       execute: async ({ id }) => { if (!stop(id)) throw new Error(`${id} isn't working.`); return `Stopping ${id}.`; },
@@ -666,7 +691,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   ];
 
   return {
-    tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
+    tools, loaded, check, stop, pause, resumeRun, answer, openFile, openFolder, dismiss, steer, report,
     takeAfterDone: async (id) => { await loaded; const a = agents.get(String(id)); if (!a?.afterDone) return null; const task = a.afterDone; a.afterDone = null; await saveState(a); return task; },
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,

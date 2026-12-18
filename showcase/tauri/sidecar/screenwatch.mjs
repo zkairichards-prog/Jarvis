@@ -1,3 +1,4 @@
+import { interpretLayout } from './visual-layout.mjs';
 import { screenMeaning } from './screen-semantics.mjs';
 import { excludedWindow, safeScreenText, needsLocalOcr } from './screen-policy.mjs';
 // Desktop awareness. It keeps only the latest active-window snapshot in RAM;
@@ -25,7 +26,7 @@ function screenChange(previous, next) {
   };
 }
 
-export function createScreenWatch({ enabled = () => false, readFront, readWindow, readOcr = null, ocrEnabled = () => false, onSample = () => {}, onChange = () => {}, exclusions = () => [], intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
+export function createScreenWatch({ enabled = () => false, readFront, readWindow, readOcr = null, ocrEnabled = () => false, ocrIntervalMs = () => 15000, onSample = () => {}, onChange = () => {}, exclusions = () => [], intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
   let timer = null, busy = false, latest = null, stopped = false, frontKey = '', lastReadAt = 0, lastOcrAt = -Infinity;
   const snapshot = () => latest && ({ ...latest });
   async function tick() {
@@ -51,11 +52,11 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       const ui = await readWindow();
       if (!enabled() || !ui || excludedWindow(ui.window ?? front, exclusions()) ||
           (ui.window?.id && front.id && ui.window.id !== front.id)) return;
-      let ocrText = '';
-      if (ocrEnabled() && readOcr && now() - lastOcrAt >= 15000 && needsLocalOcr({ text: (ui.texts ?? []).join(' '), controls: ui.controls ?? [] })) {
+      let ocrText = '', visual = null;
+      if (ocrEnabled() && readOcr && now() - lastOcrAt >= Math.max(15000, ocrIntervalMs()) && needsLocalOcr({ text: (ui.texts ?? []).join(' '), controls: ui.controls ?? [] })) {
         lastOcrAt = now();
         const ocr = await readOcr(front).catch(() => null);
-        if (ocr?.window?.id && ocr.window.id === front.id && !excludedWindow(ocr.window, exclusions()) && enabled() && ocrEnabled()) ocrText = safeScreenText(ocr.text);
+        if (ocr?.window?.id && ocr.window.id === front.id && !excludedWindow(ocr.window, exclusions()) && enabled() && ocrEnabled()) { visual = interpretLayout(ocr.lines ?? []); ocrText = visual.text || safeScreenText(ocr.text); }
       }
       frontKey = keyNow; lastReadAt = now();
       if (!enabled()) return;
@@ -66,7 +67,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       const text = [...(ui?.texts ?? []), ...labels, ocrText]
         .map(safeScreenText).map(scrub).filter((s) => s.length > 1 && !SECRET_TEXT.test(s))
         .filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 1800);
-      const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text, meaning: screenMeaning(text), source: ocrText ? 'local-ocr' : 'accessibility' };
+      const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text, meaning: visual?.status !== 'unknown' && visual?.status ? visual.status : screenMeaning(text), region: visual?.region ?? null, source: ocrText ? 'local-ocr' : 'accessibility' };
       const key = (s) => JSON.stringify({ app: s?.app, title: s?.title, text: s?.text, skipped: s?.skipped });
       if (key(latest) !== key(next)) {
         const change = screenChange(latest, next);

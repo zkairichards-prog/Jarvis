@@ -137,6 +137,9 @@ export async function recoverClaims(agents = []) {
       j.claim = null;
       changed = true;
     } else if (j.due === c.nextDue) {
+      // A missing persisted agent is ambiguous after a crash. Hold for review.
+      j.paused = true;
+      j.lastError = 'Interrupted dispatch; review before resuming.';
       j.due = c.scheduledFor;
       j.claim = null;
       changed = true;

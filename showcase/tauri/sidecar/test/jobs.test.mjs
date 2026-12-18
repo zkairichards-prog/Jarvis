@@ -97,7 +97,9 @@ assert.ok(unstarted.claim?.id, 'claim is persisted with a unique recovery key');
 assert.equal(J.getJob(retry.id).claim.id, unstarted.claim.id);
 assert.equal(await J.recoverClaims([]), true);
 assert.equal(J.getJob(retry.id).claim, null);
-assert.equal(J.getJob(retry.id).due, now, 'a job is restored when no agent saved the claim');
+assert.equal(J.getJob(retry.id).due, now, 'due time is preserved');
+assert.equal(J.getJob(retry.id).paused, true, 'uncertain dispatch is held for review');
+await J.updateJob(retry.id, {paused:false}, now);
 
 const [started] = await J.takeDueJobs(claimedAt, { eligible: (j) => j.id === retry.id });
 assert.equal(await J.recoverClaims([{ id: 'aRecovered', scheduledClaimId: started.claim.id, started: claimedAt, state: 'stopped' }]), true);

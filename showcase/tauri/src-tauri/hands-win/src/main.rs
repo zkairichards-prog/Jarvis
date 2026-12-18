@@ -162,8 +162,23 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
                 Err(e) => fail(&e),
             }
         }
-        "window-ocr" => {
+        "power-status" => {
+            #[repr(C)]
+            struct Status { ac: u8, flags: u8, percent: u8, saver: u8, life: u32, full: u32 }
+            #[link(name = "kernel32")]
+            extern "system" { fn GetSystemPowerStatus(status: *mut Status) -> i32; }
+            let mut status = Status { ac: 255, flags: 255, percent: 255, saver: 0, life: 0, full: 0 };
+            if unsafe { GetSystemPowerStatus(&mut status) } == 0 { fail("Power status unavailable"); }
+            out(json!({ "ok": true, "ac": status.ac, "percent": status.percent }));
+        }
+        "window-ocr" | "window-layout" => {
             let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
+            if cmd == "window-layout" {
+                match ocr::window_lines(&w) {
+                    Ok(lines) => out(json!({ "ok": true, "lines": lines, "window": win_info(&w) })),
+                    Err(e) => fail(&e),
+                }
+            }
             match ocr::window_text(&w) {
                 Ok(text) => out(json!({ "ok": true, "text": text, "window": win_info(&w) })),
                 Err(e) => fail(&e),

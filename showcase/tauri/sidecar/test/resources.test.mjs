@@ -6,6 +6,6 @@ assert.deepEqual(normal, { memoryUsedPct: 75, memoryUsedGb: 12, memoryTotalGb: 1
 assert.equal(resourceSnapshot({ totalMemory: 100, freeMemory: 8 }).pressure, 'high');
 assert.equal(resourceSnapshot({ totalMemory: 100, freeMemory: 18 }).pressure, 'elevated');
 assert.equal(resourceSnapshot({}).pressure, 'unknown');
-assert.equal(canStartScheduledWork(normal), true);
-assert.equal(canStartScheduledWork(resourceSnapshot({ totalMemory: 100, freeMemory: 8 })), false, 'scheduled work waits during high RAM pressure');
+assert.equal(canStartScheduledWork(normal, {ac:1,percent:100}), true);
+assert.equal(canStartScheduledWork(resourceSnapshot({ totalMemory: 100, freeMemory: 8 }), {ac:1}), false, 'scheduled work waits during high RAM pressure');
 console.log('resource snapshot tests: passed');

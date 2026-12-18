@@ -5,7 +5,7 @@
 // out: {t:'beat'} {t:'tick'} {t:'tool', name} {t:'turn', usage} {t:'plan', text} {t:'ask', id, question} {t:'ask_cancel', id}
 //      {t:'creds', id} {t:'mcp', id, op, server, tool?, query?, args?} {t:'finish', result} {t:'end', ok, error?}
 import { modelRuntime } from './model-runtime.mjs';
-import { pointScale, registerRuntimeModels } from '@kenkaiiii/gg-core';
+import { pointScaleFor } from './runtime-utils.mjs';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
@@ -103,7 +103,7 @@ async function run({ agent: a, model: md, content }) {
   const agentWorkdir = a.workspaceDir || a.dir;
   const { tools: all } = createTools({
     allowActions: () => allow, computerAllowed: () => computerAllowed, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
-    commitmentsText: () => '', userName: a.userName || 'The user', workdir: agentWorkdir, own: agentWorkdir, scopeRoot: a.workspaceDir || null, pointScale: () => pointScale(md.model ?? ''),
+    commitmentsText: () => '', userName: a.userName || 'The user', workdir: agentWorkdir, own: agentWorkdir, scopeRoot: a.workspaceDir || null, pointScale: () => pointScaleFor(md.model ?? ''),
     ask,
     // web_search's side search runs on the same Anthropic sign-in as this agent; other providers use the keyless engines.
     sideSearch: async () => {
@@ -157,7 +157,7 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
   });
   const workingTools = createTaskRuntime(withProblemSolving(tracked));
   leanTools(workingTools); // short schemas for the model (lean.mjs)
-  if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
+  if (md.modelInfo) modelRuntime.registerMetadata?.([md.modelInfo]);
   const ctl = new AbortController();
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {
