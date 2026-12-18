@@ -59,7 +59,7 @@ export function createScreenAnalyzer({
   }
 
   function observe(snapshot) {
-    if (!enabled() || !snapshot || snapshot.skipped || snapshot.source === 'local-ocr' || !snapshot.text) {
+    if (!enabled() || !snapshot || snapshot.skipped || ['local-ocr', 'local-vision'].includes(snapshot.source) || !snapshot.text) {
       pause();
       return;
     }

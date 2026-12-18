@@ -2,7 +2,8 @@
 // lasting facts about the user, and the skill pass that keeps a how-to from a request that took many steps. One tool-less turn each, on the cheaper summary model, on this computer's
 // own sign-in. What comes back is redacted and checked before anything is stored.
 import { REDACTION_MARKER, environmentSecrets, redactText, stream as streamModel } from '@kenkaiiii/gg-ai';
-import { getLowestThinkingLevel, getModel, getSummaryModel } from '@kenkaiiii/gg-core';
+import { getLowestThinkingLevel, getModel, getSummaryModel, LOCAL_API_KEY_PLACEHOLDER } from '@kenkaiiii/gg-core';
+import { localTextStream, loopbackEndpoint } from './local-transport.mjs';
 import { ClaudeCodeAgent } from './claudecode.mjs';
 
 const TIMEOUT_MS = 120_000;
@@ -35,7 +36,11 @@ export async function once({ system, text, provider, model, cc, credsFor, cwd, s
     // Memory and summary work never needs tools. Call the provider transport directly
     // instead of routing through the general-purpose agent framework.
     const credentials = await credsFor(model);
-    events = streamFn({
+    // Only tool-free side calls use the native transport. Keep authenticated and
+    // non-loopback providers on their existing adapter.
+    const local = streamFn === streamModel && provider === 'local' && (!credentials?.accessToken || credentials.accessToken === LOCAL_API_KEY_PLACEHOLDER) && loopbackEndpoint(credentials?.baseUrl);
+    events = local ? localTextStream({ baseUrl: credentials.baseUrl, model,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: text }], signal }) : streamFn({
       provider, model, messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
       tools: [], thinking, signal,
       ...(credentials?.accessToken ? { apiKey: credentials.accessToken } : {}),

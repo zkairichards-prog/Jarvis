@@ -78,7 +78,7 @@ pub fn ocr_find(win: Option<&Win>, needle: &str, all: bool) -> Result<Vec<Value>
 
 // Local OCR for opt-in screen awareness. Return bounded text, never image bytes.
 pub fn window_text(win: &Win) -> Result<String, String> {
-    let Some((shot, _)) = pixels_of(Some(win)) else { return Err("Window capture failed".into()) };
+    let Some((shot, _)) = crate::capture::private_window(crate::win::hwnd(win.id)) else { return Err("Private window capture failed".into()) };
     let max = OcrEngine::MaxImageDimension().unwrap_or(4096) as usize;
     if shot.w > max || shot.h > max { return Err("Window exceeds OCR size limit".into()); }
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| NO_LANGUAGE.to_string())?;
@@ -88,7 +88,7 @@ pub fn window_text(win: &Win) -> Result<String, String> {
 
 // Spatial OCR provides local layout evidence without saving or transmitting pixels.
 pub fn window_lines(win: &Win) -> Result<Vec<serde_json::Value>, String> {
-    let Some((shot, _)) = pixels_of(Some(win)) else { return Err("Window capture failed".into()) };
+    let Some((shot, _)) = crate::capture::private_window(crate::win::hwnd(win.id)) else { return Err("Private window capture failed".into()) };
     let max = OcrEngine::MaxImageDimension().unwrap_or(4096) as usize;
     if shot.w == 0 || shot.h == 0 || shot.w > max || shot.h > max { return Err("Invalid window size".into()); }
     let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| NO_LANGUAGE.to_string())?;

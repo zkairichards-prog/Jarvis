@@ -73,6 +73,7 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { createScreenWatch } from './screenwatch.mjs';
+import { classifyWindow, validVisionModel } from './screen-vision.mjs';
 import { createScreenAnalyzer, SCREEN_ANALYSIS_MIN_INTERVAL_MS } from './screenanalysis.mjs';
 import { z } from 'zod';
 
@@ -135,6 +136,8 @@ const DEFAULTS = {
   subagents: false, // the master switch for subagents: specialists the chat hands background work to (subagents.mjs)
   backgroundBrowser: false, // explicit opt-in to a separate persistent Chrome/Edge profile for background agents
   backgroundComputer: false, // explicit opt-in: background agents may inspect and operate apps in the real desktop session
+  screenVision: false,
+  screenVisionModel: '',
   screenFrames: false, // separate opt-in for local Windows OCR fallback
   screenAwareness: false, // Windows: active-window accessible text sampler, latest snapshot only in RAM
   screenAnalysis: false, // separate opt-in for throttled model analysis of changed, scrubbed screen text
@@ -733,6 +736,10 @@ const screenWatch = createScreenWatch({
   ocrEnabled: () => !!config.screenFrames && !busy && currentResources().pressure !== 'high' && (powerStatus.ac !== false || (powerStatus.percent ?? 0) > 20),
   ocrIntervalMs: () => powerBudget(powerStatus).ocrIntervalMs,
   readOcr: (front) => front.id ? hands('window-layout', `window:${front.id}`) : null,
+  visionEnabled: () => !!config.screenVision && !busy && currentResources().pressure !== 'high' && powerStatus.ac !== false,
+  visionIntervalMs: () => 120000,
+  readVision: (front, signal) => classifyWindow({ front, signal, model: config.screenVisionModel,
+    exclusions: config.screenExclusions ?? [], capture: (w) => hands('window-vision', `window:${w.id}`) }),
   onChange: (s) => { watchedScreen = s; screenAnalyzer.observe(s); panel(); },
 
 });
@@ -771,7 +778,9 @@ tools.push({
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 async function configResume(id, a) {
-  if (isYes(await ask({ placeholder: `Resume ${a.title}? Review its checkpoint and action journal first.`, choices: ['Resume', 'Cancel'] }))) {
+  const review = await agents.reviewRun(id).catch(e => { panelNote(e.message, true); return null; });
+  if (!review) return;
+  if (isYes(await ask({ placeholder: `Resume ${a.title}? ${review}`, choices: ['Resume', 'Cancel'] }))) {
     await agents.resumeRun(id).catch(e => panelNote(e.message, true));
   }
 }
@@ -785,7 +794,7 @@ const agents = createAgents({
     }
   }, // a scheduled job's row shows how its last run went
   config: {
-    confirmResume: async (a) => isYes(await ask({ placeholder: `Resume ${a.title}? Review its checkpoint and action journal first. Uncertain actions will not be repeated.`, choices: ['Resume', 'Cancel'] })),
+    confirmResume: async (a, ctx, review) => isYes(await ask({ placeholder: `Resume ${a.title}? ${review}`, choices: ['Resume', 'Cancel'] })),
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, allowBackgroundBrowser: () => !!config.backgroundBrowser, allowBackgroundComputer: () => !!config.backgroundComputer, skipAllow: () => !!config.allowActions && !!config.skipAllow, confirm: async (opts, signal) => isYes(await ask(opts, signal)), image: () => turnImage,
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
@@ -987,7 +996,7 @@ const livePrompt = (context = '') => {
   lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const watched = config.screenAwareness && watchedScreen?.app
-    ? `- Screen awareness is on. Latest active-window sample (${new Date(watchedScreen.at).toLocaleTimeString()}): ${watchedScreen.app}${watchedScreen.title ? ` — ${watchedScreen.title}` : ''}${watchedScreen.skipped ? ` (${watchedScreen.skipped}; content not read)` : watchedScreen.text ? `; visible ${watchedScreen.source === 'local-ocr' ? 'local OCR' : 'accessible text'} (${watchedScreen.meaning}): ${watchedScreen.text}` : '; no readable text was exposed by this app'}. This is transient context, not a recording.\n`
+    ? `- Screen awareness is on. Latest active-window sample (${new Date(watchedScreen.at).toLocaleTimeString()}): ${watchedScreen.app}${watchedScreen.title ? ` — ${watchedScreen.title}` : ''}${watchedScreen.skipped ? ` (${watchedScreen.skipped}; content not read)` : watchedScreen.source === 'local-vision' ? '; local visual scene classification available in the panel (not shared)' : watchedScreen.text ? `; visible ${watchedScreen.source === 'local-ocr' ? 'local OCR' : 'accessible text'} (${watchedScreen.meaning}): ${watchedScreen.text}` : '; no readable text was exposed by this app'}. This is transient context, not a recording.\n`
     : '';
   const turn = `Live state (current as of this moment):
 ${frontNow ? `${frontNow}\n` : ''}${watched}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}
@@ -2537,6 +2546,7 @@ function panelState() {
     backgroundComputer: !!config.backgroundComputer,
     selfEmail: { configured: !!config.selfEmailAddressSaved, automatic: !!config.selfEmailAuto, mailConnections: mcp.status().filter((x) => /email|mail|gmail/i.test(x.name)).map((x) => ({ name: x.name, state: x.state })) },
     screenFrames: { on: !!config.screenFrames },
+    screenVision: { on: !!config.screenVision, scene: watchedScreen?.scene ?? null },
     screenAwareness: { on: !!config.screenAwareness, supported: process.platform === 'win32' && HANDS_OK, intervalMs: screenWatch.intervalMs(), app: watchedScreen?.app ?? null, meaning: watchedScreen?.meaning ?? 'unknown', at: watchedScreen?.at ?? null },
     screenAnalysis: { on: !!config.screenAnalysis, supported: process.platform === 'win32' && HANDS_OK, ready: !!config.model, minIntervalMs: SCREEN_ANALYSIS_MIN_INTERVAL_MS },
     connections: mcp.status().map((x) => ({ ...x, trust: config.mcpTrust?.[x.name] === 'always' ? 'always' : 'ask' })),
@@ -2782,6 +2792,7 @@ async function onMenu(id, via) {
     if (!config.screenAwareness) {
       config.screenAnalysis = false;
       config.screenFrames = false;
+      config.screenVision = false;
       watchedScreen = null;
       screenAnalyzer.pause();
       lastScreenAlert = '';
@@ -2798,6 +2809,19 @@ async function onMenu(id, via) {
     if (value == null) return;
     config.screenExclusions = String(value).split(',').map(s => s.trim().slice(0,80)).filter(Boolean).slice(0,30);
     await saveConfig(); panel();
+  }
+  else if (id === 'screenvision') {
+    if (!(process.platform === 'win32' && HANDS_OK) || !config.screenAwareness) return;
+    if (!config.screenVision) {
+      const model = await ask({ prompt: 'Enter the name of an already installed local Ollama vision model. JARVIS will send window images only to Ollama on this PC.', placeholder: 'Local vision model name' });
+      if (model == null) return;
+      if (!validVisionModel(String(model).trim())) { panelNote('Enter a valid local model name.', true); return; }
+      config.screenVisionModel = String(model).trim();
+    }
+    config.screenVision = !config.screenVision;
+    if (!config.screenVision) { screenWatch.invalidate(); screenWatch.setEnabled(); }
+    await saveConfig(); panel();
+    panelNote(config.screenVision ? 'Local scene recognition enabled for opaque windows on AC power, at most every two minutes. Requires a running local Ollama vision model.' : 'Local scene recognition off.');
   }
   else if (id === 'screenframes') {
     if (!(process.platform === 'win32' && HANDS_OK) || !config.screenAwareness) return;

@@ -171,6 +171,13 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             if unsafe { GetSystemPowerStatus(&mut status) } == 0 { fail("Power status unavailable"); }
             out(json!({ "ok": true, "ac": status.ac, "percent": status.percent }));
         }
+        "window-vision" => {
+            let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
+            match capture::private_jpeg(win::hwnd(w.id)) {
+                Ok(image) => out(json!({ "ok": true, "image": image, "window": win_info(&w) })),
+                Err(e) => fail(&e),
+            }
+        }
         "window-ocr" | "window-layout" => {
             let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
             if cmd == "window-layout" {

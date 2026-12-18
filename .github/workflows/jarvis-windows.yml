@@ -53,7 +53,7 @@ jobs:
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
-      - name: Build the unsigned JARVIS installer
+      - name: Build the JARVIS installer
         env:
           TAURI_BUNDLES: nsis
         run: |
@@ -68,6 +68,29 @@ jobs:
           fs.writeFileSync(file, JSON.stringify(config, null, 2));
           JS
           ./build.sh release --target x86_64-pc-windows-msvc
+
+      - name: Optionally sign installer with configured certificate
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.JARVIS_SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.JARVIS_SIGN_PFX_PASSWORD }}
+        run: |
+          if (-not $env:SIGN_PFX_BASE64) {
+            Write-Host 'Installer is unsigned. No signing certificate configured.'
+            exit 0
+          }
+          $setup = Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Installer missing' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'jarvis-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
+            $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signTool) { throw 'SignTool unavailable' }
+            & $signTool.FullName sign /fd SHA256 /f $pfx /p $env:SIGN_PFX_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $setup.FullName
+            if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
+            if ((Get-AuthenticodeSignature $setup.FullName).Status -ne 'Valid') { throw 'Signature verification failed' }
+            Write-Host 'Installer signature verified.'
+          } finally { Remove-Item $pfx -Force -ErrorAction SilentlyContinue }
 
       - name: Verify the installer and its installed binaries
         shell: pwsh
@@ -94,6 +117,8 @@ jobs:
           New-Item -ItemType Directory -Force 'installer' | Out-Null
           Copy-Item $setup.FullName 'installer/JARVIS-Windows-x64-Setup.exe'
           Copy-Item '..\..\JARVIS-Launcher.cmd' 'installer/JARVIS-Launcher.cmd'
+          $signature = Get-AuthenticodeSignature 'installer/JARVIS-Windows-x64-Setup.exe'
+          Set-Content 'installer/SIGNATURE.txt' "Authenticode status: $($signature.Status)"
           $hash = Get-FileHash 'installer/JARVIS-Windows-x64-Setup.exe' -Algorithm SHA256
           Set-Content 'installer/SHA256.txt' "$($hash.Hash.ToLower())  JARVIS-Windows-x64-Setup.exe"
 

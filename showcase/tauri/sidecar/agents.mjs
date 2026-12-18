@@ -1,4 +1,4 @@
-import { recoverRun, resumeBrief } from './job-recovery.mjs';
+import { recoverRun, resumeBrief, reviewJournal, reviewSummary } from './job-recovery.mjs';
 // Background agents: a request like "send an agent to make me a landing page" runs as its own process
 // (agentrun.mjs) while the chat carries on. Each one works in its own folder under ~/JARVIS/Agents, shows as a row
 // in the overlay's corner (roamies/agent-home.js), and ends with a short result: one line and the files it made.
@@ -494,9 +494,15 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   }
 
   function pause(id) { return stop(id, { state: 'paused', reason: 'Paused by you. Review the checkpoint before resuming.' }); }
+  async function reviewRun(id) {
+    const a = agents.get(String(id));
+    if (!a || a.state !== 'paused') throw new Error('This run is not paused.');
+    return reviewSummary(await reviewJournal(a.dir));
+  }
   async function resumeRun(id) {
     const a = agents.get(String(id));
     if (!a || a.state !== 'paused' || procs.has(a.id)) throw new Error('This run is not paused.');
+    await reviewJournal(a.dir); // Reject corrupt journals before starting a worker.
     return start({ type: a.type, title: a.title, brief: resumeBrief(a, 'User requested resume'), continue: a.id });
   }
   function stop(id, { state = 'stopped', reason = 'Stopped by you' } = {}) {
@@ -668,7 +674,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       execute: async ({ id }, ctx) => {
         const a = agents.get(id);
         if (!a || a.state !== 'paused') throw new Error('This run is not paused.');
-        const yes = await config.confirmResume?.(a, ctx);
+        const review = await reviewRun(id);
+        const yes = await config.confirmResume?.(a, ctx, review);
         if (!yes) throw new Error('Review and explicitly approve resuming this run first.');
         await resumeRun(id); return 'Resumed ' + id;
       },
@@ -691,7 +698,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   ];
 
   return {
-    tools, loaded, check, stop, pause, resumeRun, answer, openFile, openFolder, dismiss, steer, report,
+    tools, loaded, check, stop, pause, resumeRun, reviewRun, answer, openFile, openFolder, dismiss, steer, report,
     takeAfterDone: async (id) => { await loaded; const a = agents.get(String(id)); if (!a?.afterDone) return null; const task = a.afterDone; a.afterDone = null; await saveState(a); return task; },
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,

@@ -26,13 +26,13 @@ function screenChange(previous, next) {
   };
 }
 
-export function createScreenWatch({ enabled = () => false, readFront, readWindow, readOcr = null, ocrEnabled = () => false, ocrIntervalMs = () => 15000, onSample = () => {}, onChange = () => {}, exclusions = () => [], intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
-  let timer = null, busy = false, latest = null, stopped = false, frontKey = '', lastReadAt = 0, lastOcrAt = -Infinity;
+export function createScreenWatch({ enabled = () => false, readFront, readWindow, readOcr = null, readVision = null, visionEnabled = () => false, visionIntervalMs = () => 60000, ocrEnabled = () => false, ocrIntervalMs = () => 15000, onSample = () => {}, onChange = () => {}, exclusions = () => [], intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
+  let timer = null, busy = false, latest = null, stopped = false, frontKey = '', lastReadAt = 0, lastOcrAt = -Infinity, lastVisionAt = -Infinity, generation = 0, visionController = null;
   const snapshot = () => latest && ({ ...latest });
   async function tick() {
     if (stopped || busy || !enabled()) return;
     busy = true;
-    const startedAt = performance.now();
+    const startedAt = performance.now(), currentGeneration = generation;
     try {
       const front = await readFront();
       if (!front?.app) { frontKey = ''; if (latest) { latest = null; onChange(null); } return; }
@@ -50,7 +50,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       const keyNow = JSON.stringify([front.app, front.title ?? '', front.url ?? '']);
       if (keyNow === frontKey && now() - lastReadAt < intervalMs) return;
       const ui = await readWindow();
-      if (!enabled() || !ui || excludedWindow(ui.window ?? front, exclusions()) ||
+      if (currentGeneration !== generation || !enabled() || !ui || excludedWindow(ui.window ?? front, exclusions()) ||
           (ui.window?.id && front.id && ui.window.id !== front.id)) return;
       let ocrText = '', visual = null;
       if (ocrEnabled() && readOcr && now() - lastOcrAt >= Math.max(15000, ocrIntervalMs()) && needsLocalOcr({ text: (ui.texts ?? []).join(' '), controls: ui.controls ?? [] })) {
@@ -58,8 +58,19 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
         const ocr = await readOcr(front).catch(() => null);
         if (ocr?.window?.id && ocr.window.id === front.id && !excludedWindow(ocr.window, exclusions()) && enabled() && ocrEnabled()) { visual = interpretLayout(ocr.lines ?? []); ocrText = visual.text || safeScreenText(ocr.text); }
       }
+      let scene = null;
+      // Vision is a costly fallback for opaque windows, never a continuous screenshot stream.
+      if (readVision && visionEnabled() && !ui.texts?.length && !ui.controls?.length &&
+          now() - lastVisionAt >= Math.max(60000, visionIntervalMs())) {
+        lastVisionAt = now();
+        const controller = new AbortController();
+        visionController = controller;
+        try { scene = await readVision(front, controller.signal); } catch {}
+        finally { if (visionController === controller) visionController = null; }
+        if (controller.signal.aborted || currentGeneration !== generation || !visionEnabled()) scene = null;
+      }
       frontKey = keyNow; lastReadAt = now();
-      if (!enabled()) return;
+      if (!enabled() || currentGeneration !== generation) return;
       const labels = (ui?.controls ?? [])
         .filter((c) => !c.offscreen && !SECRET_TEXT.test(`${c.label ?? ''} ${c.role ?? ''}`))
         .map((c) => c.label)
@@ -67,8 +78,8 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       const text = [...(ui?.texts ?? []), ...labels, ocrText]
         .map(safeScreenText).map(scrub).filter((s) => s.length > 1 && !SECRET_TEXT.test(s))
         .filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 1800);
-      const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text, meaning: visual?.status !== 'unknown' && visual?.status ? visual.status : screenMeaning(text), region: visual?.region ?? null, source: ocrText ? 'local-ocr' : 'accessibility' };
-      const key = (s) => JSON.stringify({ app: s?.app, title: s?.title, text: s?.text, skipped: s?.skipped });
+      const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text, meaning: visual?.status !== 'unknown' && visual?.status ? visual.status : screenMeaning(text), region: visual?.region ?? null, scene: scene && scene !== 'unknown' ? scene : null, source: scene && scene !== 'unknown' ? 'local-vision' : ocrText ? 'local-ocr' : 'accessibility' };
+      const key = (s) => JSON.stringify({ app: s?.app, title: s?.title, text: s?.text, scene: s?.scene, skipped: s?.skipped });
       if (key(latest) !== key(next)) {
         const change = screenChange(latest, next);
         latest = next;
@@ -89,9 +100,10 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
   function schedule() {
     if (stopped) return;
     clearTimeout(timer);
-    if (!enabled()) { latest = null; frontKey = ''; lastReadAt = 0; lastOcrAt = -Infinity; onChange(null); return; }
+    if (!enabled()) { generation++; visionController?.abort(); latest = null; frontKey = ''; lastReadAt = 0; lastOcrAt = -Infinity; onChange(null); return; }
     void tick();
   }
+  function invalidate() { generation++; visionController?.abort(); latest = null; frontKey = ''; lastReadAt = 0; onChange(null); }
   function setEnabled() { schedule(); }
   function setIntervalMs(ms) {
     const value = Number(ms);
@@ -101,7 +113,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
     if (enabled()) schedule();
     return intervalMs;
   }
-  function stop() { stopped = true; clearTimeout(timer); timer = null; latest = null; }
+  function stop() { generation++; visionController?.abort(); stopped = true; clearTimeout(timer); timer = null; latest = null; }
   if (enabled()) schedule();
-  return { snapshot, setEnabled, setIntervalMs, intervalMs: () => intervalMs, stop };
+  return { snapshot, setEnabled, invalidate, setIntervalMs, intervalMs: () => intervalMs, stop };
 }
