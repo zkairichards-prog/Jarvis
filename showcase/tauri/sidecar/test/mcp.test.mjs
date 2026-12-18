@@ -196,21 +196,22 @@ console.log('mcp ok');
     assert.equal(asked.length, 1, 'a destructive tool asks even on an always-allowed connection');
   }
 
-  // Explicit automatic completion-email permission bypasses the send prompt only when its callback approves the exact self recipient.
+  // Every send requires confirmation, including previously approved self-email.
   {
     await m.add({ name: 'gmail', url: 'https://mail.example/mcp' });
     let selfEmailScope = true;
     const automatic = Object.fromEntries(createMcpTools({ mcp: m, ask, isYes, skipAllow: () => false, userName: 'Ken', checkCall: checkMcpCall,
       autoApproveSelfEmail: async (server, name, args) => selfEmailScope && server === 'gmail' && name === 'send_email' && args.to === 'ken@example.com' }).map((t) => [t.name, t]));
     asked.length = 0;
-    assert.equal(await automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"ken@example.com"}' }), 'ran send_email {"to":"ken@example.com"}');
-    assert.equal(asked.length, 0, 'the opted-in self-recipient can be mailed by the queued follow-up');
+    answers = [null];
+    await assert.rejects(automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"ken@example.com"}' }), /Ken said no/);
+    assert.equal(asked.length, 1, 'self email also requires confirmation');
     answers = [null];
     await assert.rejects(automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"someone@example.com"}' }), /Ken said no/);
-    assert.equal(asked.length, 1, 'external recipients still require approval');
+    assert.equal(asked.length, 2, 'external recipients still require approval');
     selfEmailScope = false;
     await assert.rejects(automatic.use_connection.execute({ server: 'gmail', tool: 'send_email', args: '{"to":"ken@example.com"}' }), /Ken said no/);
-    assert.equal(asked.length, 2, 'self email automation is unavailable outside the queued-follow-up scope');
+    assert.equal(asked.length, 3, 'self email still requires approval');
   }
 
   // Removing asks (skippable), then deletes.
