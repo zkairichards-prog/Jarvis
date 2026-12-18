@@ -10,7 +10,8 @@ const front = { id: 12, app: 'Viewer', title: 'Diagram' };
 let captures = 0, requests = 0;
 const capture = async () => { captures++; return { window: front, image: 'YWJj' }; };
 const fetchFn = async (url, options) => {
-  requests++; assert.equal(url, 'http://127.0.0.1:11434/api/chat');
+  requests++; if (url.endsWith('/api/show')) return new Response(JSON.stringify({capabilities:['vision']}));
+  assert.equal(url, 'http://127.0.0.1:11434/api/chat');
   assert.equal(options.redirect, 'error'); assert.equal(JSON.parse(options.body).keep_alive, 0);
   return new Response(JSON.stringify({ message: { content: '{"scene":"chart"}' } }));
 };
@@ -18,7 +19,7 @@ assert.equal(await classifyWindow({ front, capture, model: 'vision:4b', fetchFn,
 assert.equal(captures, 0); assert.equal(requests, 0);
 assert.equal(await classifyWindow({ front, capture, model: 'vision:4b', fetchFn }), 'chart');
 assert.equal(await classifyWindow({ front, capture: async () => ({ window: { ...front, id: 13 }, image: 'YWJj' }), model: 'vision', fetchFn }), 'unknown');
-assert.equal(requests, 1);
+assert.equal(requests, 3);
 assert.equal(visionResult('{"scene":"send email"}'), 'unknown');
 assert.equal(visionResult('invalid'), 'unknown');
 assert.equal(validVisionModel('https://remote'), false);

@@ -2038,6 +2038,15 @@ fn update(app: &AppHandle, install: bool) {
             }
             to_sidecar(&app, &m);
         };
+        // Builds without a signed feed must never report "up to date" or attempt
+        // an empty endpoint. The bundled configuration is the build-time source.
+        let configured = serde_json::from_str::<Value>(include_str!("../tauri.conf.json"))
+            .ok().and_then(|c| c["plugins"]["updater"]["endpoints"].as_array().cloned())
+            .map(|a| !a.is_empty()).unwrap_or(false);
+        if !configured {
+            status("unconfigured", json!({ "error": "Automatic updates are unavailable in this build. Download the installer from https://github.com/zkairichards-prog/Jarvis/releases." }));
+            return;
+        }
         let found = match app.updater() {
             Ok(u) => u.check().await,
             Err(e) => Err(e),

@@ -1,4 +1,5 @@
 // Local-only, opt-in visual classification. Images never go to the chat provider or disk.
+import { validLocalVisionTag, visionStatus } from './ollama-vision-status.mjs';
 import { excludedWindow } from './screen-policy.mjs';
 export const VISION_LABELS = ['document','dialog','chart','video','image','code','game','desktop','unknown'];
 export function visionResult(raw) {
@@ -8,10 +9,12 @@ export function visionResult(raw) {
   } catch { return 'unknown'; }
 }
 export function validVisionModel(model) {
-  return typeof model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}$/.test(model);
+  return validLocalVisionTag(model);
 }
 export async function classifyWindow({ front, capture, model, exclusions = [], signal, fetchFn = fetch }) {
   if (!front?.id || excludedWindow(front, exclusions) || !validVisionModel(model) || signal?.aborted) return 'unknown';
+  const status = await visionStatus(model, { fetchFn, signal });
+  if (status.state !== 'ready' || signal?.aborted) return 'unknown';
   const shot = await capture(front);
   if (signal?.aborted || !shot?.window?.id || shot.window.id !== front.id ||
       shot.window.title !== front.title || excludedWindow(shot.window, exclusions) ||
