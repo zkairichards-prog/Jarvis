@@ -162,6 +162,13 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
                 Err(e) => fail(&e),
             }
         }
+        "window-ocr" => {
+            let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
+            match ocr::window_text(&w) {
+                Ok(text) => out(json!({ "ok": true, "text": text, "window": win_info(&w) })),
+                Err(e) => fail(&e),
+            }
+        }
         "ui" => {
             let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
             let tree = uia::Tree::of_window(&w);

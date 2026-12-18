@@ -21,13 +21,12 @@ function runCommandWith({ skipAllow, answer }) {
   return { run, file, asked, workdir };
 }
 
-// 1. Skip on: the command runs and ask is never called.
+// Risky commands always require confirmation, even when ordinary prompts are skipped.
 {
   const { run, file, asked, workdir } = runCommandWith({ skipAllow: true, answer: null });
-  const out = await run.execute({ command: 'rm -f x.txt' }, undefined);
-  assert.deepEqual(asked, [], 'skipAllow on: no Allow question');
-  assert.equal(fs.existsSync(file), false, 'skipAllow on: the command ran');
-  assert.equal(typeof out, 'string');
+  await assert.rejects(run.execute({ command: 'rm -f x.txt' }, undefined), /said no/);
+  assert.equal(asked.length, 1);
+  assert.equal(fs.existsSync(file), true);
   fs.rmSync(workdir, { recursive: true, force: true });
 }
 

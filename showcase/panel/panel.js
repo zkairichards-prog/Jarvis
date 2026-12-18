@@ -354,7 +354,7 @@
     if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
     else avatar.setLook(state.look);
     avatar.setForm(state.size);
-    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`Roamies ${state.update.available} is here!`); }
+    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`JARVIS ${state.update.available} is here!`); }
     seen.look = state.look; seen.update = state.update.available;
   }
 
@@ -665,7 +665,7 @@
         el('span', { className: 'acct-name' }, p.label, p.on ? el('span', { className: 'led on', role: 'img', 'aria-label': p.method === 'local' ? 'Connected' : 'Signed in', 'data-tip': p.method === 'local' ? 'Connected' : 'Signed in' }) : null),
         p.on ? el('span', { className: 'row-btns' },
           p.key ? changeKey(p) : null,
-          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Roamies`))
+          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from JARVIS`))
           : state.loggingIn === p.id ? el('span', { className: 'waiting', textContent: 'Signing in…' })
           : p.method === 'oauth' ? (p.key ? el('span', { className: 'links' }, signIn(p), addKey(p)) : signIn(p))
           : addKey(p)),
@@ -998,8 +998,8 @@
           el('p', { className: 'sub', textContent: 'Mic waits for you' }),
           picks('Mic waits for you', v.listenChoices.map((s) => [String(s), `${s} s`]), String(v.listenSecs), (x) => act(`listensecs:${x}`), 'listensecs')) : null,
         toggle('Listen after reminders', needs('Mic opens after a reminder, so you can say “snooze 10 minutes”.'), v.snoozeListen, () => act('snoozelisten'), 'snoozelisten'),
-        v.wake ? toggle('Wake word', needs(`Say “Hey ${v.wakeName || 'Roamies'}” to talk. Mic stays on.`), v.wakeWord, () => act('wakeword'), 'wakeword') : null,
-        v.wake ? el('div', { className: 'setting' }, el('span', {}, 'Wake word name', el('small', { textContent: `Hey ${v.wakeName || 'Roamies'}` })),
+        v.wake ? toggle('Wake word', needs(`Say “Hey ${v.wakeName || 'JARVIS'}” to talk. Mic stays on.`), v.wakeWord, () => act('wakeword'), 'wakeword') : null,
+        v.wake ? el('div', { className: 'setting' }, el('span', {}, 'Wake word name', el('small', { textContent: `Hey ${v.wakeName || 'JARVIS'}` })),
           link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null))];
   }
   // The keys that work from anywhere. On Wayland no app may hold its own, so it lists the commands to bind instead.
@@ -1044,9 +1044,10 @@
       state.screenAwareness ? group(null, state.screenAwareness.supported
         ? `Samples active-app text about every ${state.screenAwareness.intervalMs === 1_000 ? '1 second' : '3 seconds'}. The latest text stays in memory and is sent to your chosen model only when you ask, unless you separately turn on screen analysis below. No screenshots or screen history are saved.${state.screenAwareness.on && state.screenAwareness.app ? ` Last seen: ${state.screenAwareness.app}${state.screenAwareness.at ? ` at ${new Date(state.screenAwareness.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}.` : ''}`
         : 'Available in the Windows build when its desktop helper is installed.', null,
-        state.screenAwareness.supported ? toggle('Screen awareness', 'Opt in to ongoing, local screen context. Pause it here whenever you want.', state.screenAwareness.on, () => act('screenawareness'), 'screenawareness') : null,
+        state.screenAwareness.supported ? toggle('Screen awareness', 'Opt in to local screen context. Pause it here whenever you want.' + (state.screenAwareness.meaning && state.screenAwareness.meaning !== 'unknown' ? ' Detected: ' + state.screenAwareness.meaning + '.' : ''), state.screenAwareness.on, () => act('screenawareness'), 'screenawareness') : null,
         state.screenAwareness.supported && state.screenAwareness.on ? toggle('Analyze screen changes', `Sends changed, scrubbed screen text to your selected AI model for a brief heads-up, at most once every ${Math.round((state.screenAnalysis?.minIntervalMs ?? 30000) / 1000)} seconds. It cannot use tools or take actions; provider usage may apply. Off by default.`, !!state.screenAnalysis?.on, () => act('screenanalysis'), 'screenanalysis') : null,
-        state.screenAwareness.supported && state.screenAwareness.on ? toggle('Local window image checks', 'Compare temporary window images locally at most every 15 seconds. Images are deleted after comparison and are never sent to a model.', !!state.screenFrames?.on, () => act('screenframes'), 'screenframes') : null,
+        state.screenAwareness.supported && state.screenAwareness.on ? el('button', { className: 'setting', onclick: () => act('screenexclusions') }, 'Edit screen privacy exclusions') : null,
+        state.screenAwareness.supported && state.screenAwareness.on ? toggle('Local screen OCR', 'Read text locally when accessibility exposes no controls or text. Images are never sent to a model.', !!state.screenFrames?.on, () => act('screenframes'), 'screenframes') : null,
         state.screenAwareness.supported && state.screenAwareness.on ? toggle('Check every second', 'Sample active-app text every second. Model analysis, when enabled, remains capped at once every 30 seconds.', state.screenAwareness.intervalMs === 1_000, () => act('screenwatchrate'), 'screenwatchrate') : null) : null,
       jobGroup(),
     ] };
@@ -1136,14 +1137,14 @@
     ['Skool', 'Learn with Ken, or support him', 'https://www.skool.com/kenkai', "Open Ken Kai's Skool community"],
     ['YouTube', '@kenkaidoesai', 'https://www.youtube.com/@kenkaidoesai', "Open Ken Kai's YouTube channel"],
     ['TikTok', '@ggkenkai', 'https://www.tiktok.com/@ggkenkai', "Open Ken Kai's TikTok"],
-    ['Source code', 'Open source under AGPL-3.0', 'https://github.com/KenKaiii/Roamies', 'Open the Roamies source code on GitHub'],
+    ['Source code', 'Open source under AGPL-3.0', 'https://github.com/KenKaiii/Roamies', 'Open the original project source on GitHub'],
   ];
   let ken = null;
   function maker() {
     if (!ken) {
       const cv = el('canvas', { 'aria-hidden': 'true' });
       const r = liveRoamie(cv, 100, 74, { look: 'ken', y: 0.55 });
-      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Ken Kai', el('small', { textContent: 'Creator of Roamies' })));
+      const card = el('div', { className: 'maker' }, cv, el('span', {}, 'Ken Kai', el('small', { textContent: 'Original project creator' })));
       let waved = 0;
       card.addEventListener('pointerenter', () => { if (r && Date.now() - waved > 3500) { waved = Date.now(); r.act('wave'); } });
       r?.appear('crt');

@@ -1,3 +1,5 @@
+import { screenMeaning } from './screen-semantics.mjs';
+import { excludedWindow, safeScreenText, needsLocalOcr } from './screen-policy.mjs';
 // Desktop awareness. It keeps only the latest active-window snapshot in RAM;
 // it never writes screenshots or a screen history to disk.
 export const SCREEN_WATCH_INTERVAL_MS = 3_000;
@@ -23,8 +25,8 @@ function screenChange(previous, next) {
   };
 }
 
-export function createScreenWatch({ enabled = () => false, readFront, readWindow, onSample = () => {}, onChange = () => {}, intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
-  let timer = null, busy = false, latest = null, stopped = false, frontKey = '', lastReadAt = 0;
+export function createScreenWatch({ enabled = () => false, readFront, readWindow, readOcr = null, ocrEnabled = () => false, onSample = () => {}, onChange = () => {}, exclusions = () => [], intervalMs = SCREEN_WATCH_INTERVAL_MS, now = Date.now } = {}) {
+  let timer = null, busy = false, latest = null, stopped = false, frontKey = '', lastReadAt = 0, lastOcrAt = -Infinity;
   const snapshot = () => latest && ({ ...latest });
   async function tick() {
     if (stopped || busy || !enabled()) return;
@@ -36,7 +38,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       // Skip lock/auth flows. Read-only UI Automation does not expose password control values,
       // but these common secure surfaces should not be inspected at all.
       const appTitle = `${front.app} ${front.title ?? ''}`;
-      if (PRIVATE_SURFACE.test(appTitle)) {
+      if (PRIVATE_SURFACE.test(appTitle) || excludedWindow(front, exclusions())) {
         frontKey = '';
         const skipped = { at: now(), app: scrub(front.app), title: scrub(front.title), text: '', skipped: 'secure window' };
         if (latest?.skipped !== skipped.skipped || latest?.app !== skipped.app || latest?.title !== skipped.title) { latest = skipped; onChange(snapshot()); }
@@ -47,16 +49,24 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
       const keyNow = JSON.stringify([front.app, front.title ?? '', front.url ?? '']);
       if (keyNow === frontKey && now() - lastReadAt < intervalMs) return;
       const ui = await readWindow();
+      if (!enabled() || !ui || excludedWindow(ui.window ?? front, exclusions()) ||
+          (ui.window?.id && front.id && ui.window.id !== front.id)) return;
+      let ocrText = '';
+      if (ocrEnabled() && readOcr && now() - lastOcrAt >= 15000 && needsLocalOcr({ text: (ui.texts ?? []).join(' '), controls: ui.controls ?? [] })) {
+        lastOcrAt = now();
+        const ocr = await readOcr(front).catch(() => null);
+        if (ocr?.window?.id && ocr.window.id === front.id && !excludedWindow(ocr.window, exclusions()) && enabled() && ocrEnabled()) ocrText = safeScreenText(ocr.text);
+      }
       frontKey = keyNow; lastReadAt = now();
       if (!enabled()) return;
       const labels = (ui?.controls ?? [])
         .filter((c) => !c.offscreen && !SECRET_TEXT.test(`${c.label ?? ''} ${c.role ?? ''}`))
         .map((c) => c.label)
         .filter(Boolean);
-      const text = [...(ui?.texts ?? []), ...labels]
-        .map(scrub).filter((s) => s.length > 1 && !SECRET_TEXT.test(s))
+      const text = [...(ui?.texts ?? []), ...labels, ocrText]
+        .map(safeScreenText).map(scrub).filter((s) => s.length > 1 && !SECRET_TEXT.test(s))
         .filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 1800);
-      const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text };
+      const next = { at: now(), app: scrub(front.app), title: scrub(front.title), text, meaning: screenMeaning(text), source: ocrText ? 'local-ocr' : 'accessibility' };
       const key = (s) => JSON.stringify({ app: s?.app, title: s?.title, text: s?.text, skipped: s?.skipped });
       if (key(latest) !== key(next)) {
         const change = screenChange(latest, next);
@@ -78,7 +88,7 @@ export function createScreenWatch({ enabled = () => false, readFront, readWindow
   function schedule() {
     if (stopped) return;
     clearTimeout(timer);
-    if (!enabled()) { latest = null; frontKey = ''; lastReadAt = 0; onChange(null); return; }
+    if (!enabled()) { latest = null; frontKey = ''; lastReadAt = 0; lastOcrAt = -Infinity; onChange(null); return; }
     void tick();
   }
   function setEnabled() { schedule(); }

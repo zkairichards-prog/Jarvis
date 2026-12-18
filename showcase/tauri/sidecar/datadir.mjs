@@ -11,7 +11,7 @@ import path from 'node:path';
 const SKIP = (name) => name === '.DS_Store' || name.endsWith('.tmp') || name === 'MOVED.txt';
 const TMP = /^\.Data-(\d+)\.tmp$/;
 
-export const baseDir = (env = process.env) => env.ROAMIES_DATA_DIR || os.homedir();
+export const baseDir = (env = process.env) => env.JARVIS_DATA_DIR || env.ROAMIES_DATA_DIR || os.homedir();
 export const roamiesDir = (env = process.env) => {
   const base = baseDir(env);
   // On failure retain the original data location for this run.
@@ -20,7 +20,7 @@ export const roamiesDir = (env = process.env) => {
 };
 
 // The old layout: ~/.gg/sidekick and ~/.gg/sidekick.json, or <ROAMIES_DATA_DIR>/sidekick(.json) in tests.
-export const oldBase = (env = process.env) => env.ROAMIES_DATA_DIR || path.join(os.homedir(), '.gg');
+export const oldBase = (env = process.env) => env.JARVIS_DATA_DIR || env.ROAMIES_DATA_DIR || path.join(os.homedir(), '.gg');
 
 /** Every path, new and old: `base` holds Roamies/, `old` holds the old sidekick/ and sidekick.json. */
 export function layout(base, old) {
@@ -125,7 +125,7 @@ const cache = new Map();
 /** Paths for the current home (or ROAMIES_DATA_DIR), migrating on first use; resolved once per folder. */
 export function dataPaths(env = process.env) {
   const base = baseDir(env);
-  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!env.ROAMIES_AGENT }));
+  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!(env.JARVIS_AGENT || env.ROAMIES_AGENT) }));
   return cache.get(base);
 }
 

@@ -1,0 +1,13 @@
+import { performance } from 'node:perf_hooks';
+import { createTaskRuntime } from '../task-runtime.mjs';
+import { screenMeaning } from '../screen-semantics.mjs';
+const timed = async fn => { const start = performance.now(); await fn(); return Math.round(performance.now()-start); };
+const delay = () => new Promise(r=>setTimeout(r,20));
+let calls = 0;
+const tool = { name:'read_file', execute:async ({path})=>{calls++;await delay();return path;} };
+const paths = ['a','b','c','a','b','c'];
+const before = await timed(async()=>{for(const path of paths) await tool.execute({path});});
+const beforeCalls = calls; calls=0;
+const [read] = createTaskRuntime([tool]);
+const after = await timed(()=>Promise.all(paths.map(path=>read.execute({path}))));
+console.log(JSON.stringify({fixture:'six independent reads, 20ms simulated latency',beforeMs:before,afterMs:after,beforeCalls,afterCalls:calls,semanticExamples:['Build succeeded','Error: failed','Downloading 42%'].map(screenMeaning)},null,2));

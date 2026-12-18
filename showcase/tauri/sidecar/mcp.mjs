@@ -280,7 +280,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
         // Always allow covers ordinary tools; deletes and payments still ask. Auto-send is limited to a user-enabled,
         // task-completion-only email to the saved self address, with no CC/BCC or other detected recipient.
-        const selfEmailApproved = v.always && await autoApproveSelfEmail(server, tool, parsed).catch(() => false);
+        const selfEmailApproved = false; // External sends always require confirmation in this release.
         if (v.level !== 'safe' && !selfEmailApproved && !(trusted(server) && !v.always) && !(await confirm(`${server}: ${tool} ${clipText(JSON.stringify(parsed), 160)}`, ctx, v.always))) throw new Error(`${userName} said no, so ${tool} wasn't run.`);
         return t.execute(parsed, ctx);
       },

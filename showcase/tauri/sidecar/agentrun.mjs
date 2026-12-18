@@ -18,6 +18,8 @@ import { backgroundBrowserProfile } from './browser-profile.mjs';
 import { checkMcpCall } from './safety.mjs';
 import { withProblemSolving } from './problem-solving.mjs';
 import { createTaskRuntime } from './task-runtime.mjs';
+import { openActionJournal } from './action-journal.mjs';
+import path from 'node:path';
 
 // stdout isn't the app's protocol here, but the sidecar only reads stderr from this process.
 console.log = console.info = (...a) => console.error(...a);
@@ -147,7 +149,13 @@ async function runWithBrowser(a, md, content, all, ask, browser) {
     },
   ];
   // A tool failure should lead to diagnosis and a different safe approach, not an identical retry loop.
-  const workingTools = createTaskRuntime(withProblemSolving(tools));
+  const journal = await openActionJournal(path.join(a.dir, '.action-journal.json'));
+  // Unknown tools are treated as side effects. Read-only tools and UI reporting are exempt.
+  const readOnly = new Set(['read_file','list_files','search_files','list_windows','read_window','browser_read','web_search','web_fetch','plan','finish']);
+  const tracked = tools.map(t => readOnly.has(t.name) ? t : {
+    ...t, execute: (...call) => journal.run(t.name, call[0], () => t.execute(...call)),
+  });
+  const workingTools = createTaskRuntime(withProblemSolving(tracked));
   leanTools(workingTools); // short schemas for the model (lean.mjs)
   if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();

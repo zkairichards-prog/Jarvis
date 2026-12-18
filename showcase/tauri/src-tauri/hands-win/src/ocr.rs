@@ -75,3 +75,13 @@ pub fn ocr_find(win: Option<&Win>, needle: &str, all: bool) -> Result<Vec<Value>
     }
     Ok(found.into_iter().map(|(r, s)| json!({ "text": s, "role": "text", "bounds": r.tenths() })).collect())
 }
+
+// Local OCR for opt-in screen awareness. Return bounded text, never image bytes.
+pub fn window_text(win: &Win) -> Result<String, String> {
+    let Some((shot, _)) = pixels_of(Some(win)) else { return Err("Window capture failed".into()) };
+    let max = OcrEngine::MaxImageDimension().unwrap_or(4096) as usize;
+    if shot.w > max || shot.h > max { return Err("Window exceeds OCR size limit".into()); }
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| NO_LANGUAGE.to_string())?;
+    let result = bitmap(&shot).and_then(|b| engine.RecognizeAsync(&b)?.join()).map_err(|e| e.to_string())?;
+    Ok(result.Text().map_err(|e| e.to_string())?.to_string().chars().take(1800).collect())
+}
