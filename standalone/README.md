@@ -15,7 +15,9 @@ needed. The earlier implementation remains untouched and separately licensed.
    is needed for local inference. Ctrl+Alt+J opens JARVIS and Ctrl+Alt+X pauses
    the active job when both global shortcuts are available. Model availability is probed asynchronously.
 4. In **Command** type a request or press Talk, review recognized text and
-   submit. Responses stream. You can attach a chosen text file or image.
+   submit. Responses stream. You can attach a chosen text file, image or capped folder listing.
+   An optional fast-answer setting requests no model thinking when supported.
+   Inference speed is hardware/model dependent and has not been measured on your PC.
    Image input uses the chosen vision model (default qwen3-vl:4b-instruct);
    the local server must explicitly report image capability.
 5. **Tasks** queues, pauses, cancels and resumes drafts. A failed or interrupted

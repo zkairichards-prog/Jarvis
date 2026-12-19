@@ -28,13 +28,14 @@ class App:
         style(root)
         self.store=store or Store(data_root())
         self.events=queue.Queue(); self.closed=False
-        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:Ollama(self.store.get("model","qwen3:4b"))))
+        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:Ollama(self.store.get("model","qwen3:4b"),fast_answers=self.store.get("fast_answers",False))))
         self.model_factory=model_factory
         self.monitor=tk.BooleanVar(value=bool(self.store.get("screen",False)))
         self.voice=tk.BooleanVar(value=bool(self.store.get("voice",False)))
         self.background=tk.BooleanVar(value=bool(self.store.get("background",True)))
         self.autorun=tk.BooleanVar(value=bool(self.store.get("autorun",False)))
         self.motion=tk.BooleanVar(value=bool(self.store.get("motion",True)))
+        self.fast=tk.BooleanVar(value=bool(self.store.get("fast_answers",False)))
         self.screen=None; self.screen_generation=0; self.screen_at=0; self.screen_refreshing=False
         self.history=[]; self.manual_queue=[]; self.current_result=""; self.last_checkpoint=0
         self.current_chat=None; self.dictating=False; self.speaking=False
@@ -123,6 +124,7 @@ class App:
         button(actions,"Open an app",self.open_app).pack(side="left")
         button(actions,"Read a file",self.attach_file).pack(side="left",padx=6)
         button(actions,"Attach image",self.attach_image).pack(side="left")
+        button(actions,"Folder list",self.attach_folder).pack(side="left",padx=6)
         chat=frame(p,FIELD,highlightbackground=BORDER,highlightthickness=1)
         chat.grid(row=1,column=0,sticky="nsew"); chat.grid_columnconfigure(0,weight=1); chat.grid_rowconfigure(0,weight=1)
         self.log=textbox(chat,False,6,highlightthickness=0)
@@ -168,6 +170,7 @@ class App:
             elif cmd[0]=="remember":
                 if cmd[1] and messagebox.askyesno("Remember this?","Save this fact locally?\n\n"+cmd[1],parent=self.root):
                     self.store.remember(cmd[1]); self.append("Saved to local memory.\n","system")
+            self.clear_attachment()
             return
         if self.worker.active and (self.pending_image is not None or self.pending_context):
             messagebox.showinfo("JARVIS","Wait for the active job before submitting a request with attachments.",parent=self.root)
@@ -229,6 +232,7 @@ class App:
             else: self.append("Could not finish: "+result+"\n","system")
             self.current_chat=None; self.core.set_active(False); self.status_var.set("Idle")
             self.refresh_tasks()
+            if self.manual_queue: self.root.after_idle(self.run_next)
         elif kind=="dictation":
             self.dictating=False
             if event[1]:
@@ -257,13 +261,16 @@ class App:
         elif kind=="stop": self.stop()
         elif kind=="quit": self.quit()
 
+    def run_next(self):
+        if self.closed or self.worker.active: return
+        self.manual_queue=[j for j in self.manual_queue if self.store.job(j)["state"]=="queued"]
+        ident=self.manual_queue[0] if self.manual_queue else (self.store.queued() if self.autorun.get() else None)
+        if ident: self.start_job(ident)
+
     def tick(self):
         if self.closed: return
         self.store.due()
-        if not self.worker.active:
-            self.manual_queue=[j for j in self.manual_queue if self.store.job(j)["state"]=="queued"]
-            ident=self.manual_queue[0] if self.manual_queue else (self.store.queued() if self.autorun.get() else None)
-            if ident: self.start_job(ident)
+        self.run_next()
         self.core.motion=self.motion.get()
         if self.monitor.get() and not self.screen_refreshing:
             self.screen_refreshing=True
@@ -345,6 +352,16 @@ class App:
             self.clear_attachment(); self.pending_context=read_text(p.parent,p.name)[:10000]
             self.pending_name=p.name; self.attachment.set("Attached: "+p.name+" · first 10,000 characters")
         except Exception as e: messagebox.showerror("Cannot read file",str(e),parent=self.root)
+
+    def attach_folder(self):
+        name=filedialog.askdirectory(parent=self.root,title="Choose a folder to list (no recursive access)")
+        if not name: return
+        try:
+            entries=list_workspace(name)
+            self.clear_attachment()
+            self.pending_context="User-selected folder listing (up to 100 entries):\n"+"\n".join(f"{kind}: {entry}" for kind,entry in entries)
+            self.attachment.set("Attached folder listing · "+str(len(entries))+" entries")
+        except Exception as e: messagebox.showerror("Folder unavailable",str(e),parent=self.root)
 
     def attach_image(self):
         filename=filedialog.askopenfilename(parent=self.root,title="Choose an image for local analysis",filetypes=[("Images","*.png *.jpg *.jpeg")])
@@ -568,6 +585,7 @@ class App:
         ttk.Entry(row,textvariable=self.vision_entry).pack(side="left",expand=True,fill="x")
         self.model_detail=label(c,"Ollama status pending",color=CYAN,wraplength=600,justify="left")
         self.model_detail.pack(anchor="w",pady=5)
+        ttk.Checkbutton(c,text="Prefer faster answers (skip model thinking when supported)",variable=self.fast,command=lambda:self.store.set("fast_answers",self.fast.get())).pack(anchor="w")
         label(c,"Ollama connects only at 127.0.0.1. Install or start Ollama separately; no cloud provider or API key is required.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(0,12))
         ttk.Separator(c).pack(fill="x",pady=5)
         label(c,"Startup and voice",size=16,weight="bold").pack(anchor="w",pady=8)

@@ -2,6 +2,7 @@
 from .desktop import APPS
 from .policy import allowed_file
 from pathlib import Path
+from itertools import islice
 
 def parse_command(text):
     stripped=text.strip()
@@ -16,7 +17,7 @@ def list_workspace(root):
     root=Path(root).resolve()
     if not root.is_dir(): raise ValueError("Select an existing folder.")
     results=[]
-    for p in sorted(root.iterdir(),key=lambda p:p.name.casefold()):
+    for p in sorted(islice(root.iterdir(), 500),key=lambda p:p.name.casefold()):
         if p.is_symlink(): continue
         try: allowed_file(root,p.name)
         except PermissionError: continue

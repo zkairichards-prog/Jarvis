@@ -36,6 +36,14 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(body["stream"])
         self.assertEqual(body["options"]["num_ctx"],4096)
         self.assertTrue(all(url.startswith("http://127.0.0.1:11434/") for url,_ in http.payloads))
+    def test_fast_answers_only_when_supported(self):
+        for caps in [("completion","thinking"),("completion",)]:
+            http=FixtureHttp(caps)
+            list(Ollama(opener=http,fast_answers=True).stream([],threading.Event()))
+            payload=json.loads(http.payloads[-1][1])
+            self.assertEqual("think" in payload,"thinking" in caps)
+            if "think" in payload: self.assertIs(payload["think"],False)
+
     def test_vision_requires_capability(self):
         for http in [FixtureHttp(),FixtureHttp(["completion","vision"],remote=True)]:
             with self.assertRaises(ModelError):

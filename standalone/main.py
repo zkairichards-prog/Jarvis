@@ -34,6 +34,7 @@ def ui_smoke(path):
         assert root.winfo_width()>=800 and root.winfo_height()>=560
         assert app.input.winfo_rooty()+app.input.winfo_height()<root.winfo_rooty()+root.winfo_height()
         assert root.winfo_rooty()+root.winfo_height()<=root.winfo_screenheight()
+        assert app.screen_var.get()=="Screen context off"
         for page in app.pages:
             app.nav_buttons[page].invoke(); root.update()
             assert app.page==page
@@ -56,8 +57,21 @@ def ui_smoke(path):
             time.sleep(.02)
         assert not app.worker.active
         assert "Fixture reply." in app.log.get("1.0","end")
+        # Actual Tk queue: second user request must run automatically after the first.
+        app.input.insert("1.0","Another task")
+        app.submit()
+        app.input.insert("1.0","Queued follow-up")
+        app.submit()
+        deadline=time.monotonic()+8
+        while (app.worker.active or app.manual_queue) and time.monotonic()<deadline:
+            root.update()
+            try: app.handle_event(app.events.get_nowait())
+            except __import__("queue").Empty: pass
+            time.sleep(.02)
+        assert not app.worker.active and not app.manual_queue
         assert app.store.jobs()[0]["state"]=="completed"
-        app.show("Tasks"); root.update(); assert len(app.tasks.get_children())==1
+        app.show("Tasks"); root.update(); assert len(app.tasks.get_children())==3
+        assert all(j["state"]=="completed" for j in app.store.jobs())
         app.show("Command"); root.update()
         report={"window":root.title(),"size":[root.winfo_width(),root.winfo_height()],
                 "pages":list(app.pages),"fixtures":True,"privacy":True,"queue":True}

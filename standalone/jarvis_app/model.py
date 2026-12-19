@@ -16,10 +16,11 @@ class ModelError(Exception):
     pass
 
 class Ollama:
-    def __init__(self, model="qwen3:4b", opener=None):
+    def __init__(self, model="qwen3:4b", opener=None, fast_answers=False):
         if not isinstance(model, str) or len(model) > 100 or not TAG.fullmatch(model) or "cloud" in model.casefold():
             raise ModelError("Choose a local Ollama model tag, for example qwen3:4b.")
         self.model = model
+        self.fast_answers = bool(fast_answers)
         self.http = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def request(self, endpoint, data=None, timeout=15):
@@ -44,7 +45,7 @@ class Ollama:
 
     def models(self):
         items = self.json_response("tags").get("models", [])
-        return sorted({m.get("name", "") for m in items if isinstance(m, dict) and TAG.fullmatch(m.get("name", "")) and "cloud" not in m["name"].casefold()})
+        return sorted({m.get("name", "") for m in items if isinstance(m, dict) and isinstance(m.get("name"),str) and TAG.fullmatch(m.get("name", "")) and "cloud" not in m["name"].casefold()})
 
     def capabilities(self):
         info = self.json_response("show", {"model": self.model})
@@ -71,6 +72,8 @@ class Ollama:
         # A finite socket timeout and overall output budget bound a hung model.
         payload = {"model":self.model, "messages":messages, "stream":True,
                    "options":{"num_ctx":4096,"num_predict":768}, "keep_alive":"2m"}
+        if self.fast_answers and "thinking" in caps:
+            payload["think"]=False
         with self.request("chat", payload, 90) as r:
             while not cancel.is_set():
                 if time.monotonic() - started > 180:
