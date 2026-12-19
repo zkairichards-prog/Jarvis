@@ -63,4 +63,8 @@ def operate(op="read",name="",role="",text="",expected=None,details=foreground_d
     payload={"hwnd":info["hwnd"],"pid":info["pid"],"op":op,"name":name,"role":role,"text":text}
     result=runner(SCRIPT,input=json.dumps(payload),capture_output=True,encoding="utf-8",timeout=15)
     if details()!=(state,title,info): raise PermissionError("Window changed; inspect outcome before retrying.")
-    return identity,json.loads(result.stdout)
+    data=json.loads(result.stdout)
+    if not data.get("items") and op=="read" or name.startswith("Text field "):
+        from .native_control import controls
+        data=controls(info["hwnd"],info["pid"],op,name,role,text)
+    return identity,data

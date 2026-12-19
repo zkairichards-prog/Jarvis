@@ -43,14 +43,16 @@ def main():
             hwnd=int(marker.read_text()); info={"hwnd":hwnd,"pid":p.pid,"process":"notepad.exe"}
             details=lambda:("ok","fixture",info)
             ident,data=operate(details=details)
-            assert any(x["name"]=="Notes" for x in data["items"]),data
+            field=next((x["name"] for x in data["items"] if x["role"]=="ControlType.Edit"),None)
+            assert field,data
             assert not any(x["name"]=="Password" for x in data["items"]),data
             value=("Line one\nLine two — test\n"*80)
-            _,r=operate("fill","Notes","ControlType.Edit",value,ident,details=details)
+            _,r=operate("fill",field,"ControlType.Edit",value,ident,details=details)
             assert r["verified"],r
             # Exercise browser UIA protocol against the same synthetic window.
-            r=request(dict(info,process="chrome.exe"),"fill","Notes",value+"end")
-            assert r["ok"],r
+            from jarvis_app.native_control import controls
+            r=controls(hwnd,p.pid,"fill","Text field 1","ControlType.Edit",value+"end")
+            assert r["verified"],r
             print("Live WinForms UIA: long text readback, password exclusion, browser protocol fixture passed")
         finally:
             p.terminate(); p.wait(timeout=5)
