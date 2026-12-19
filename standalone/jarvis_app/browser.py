@@ -27,7 +27,7 @@ while ($q.Count -gt 0 -and $nodes -lt 1800) {
   if ($c.IsPassword) { continue }
   $name=[string]$c.Name
   if ($role -eq 'ControlType.TabItem' -and !$c.IsOffscreen) { $tabs+=@{name=$name.Substring(0,[Math]::Min(160,$name.Length));node=$n} }
-  if ($role -eq 'ControlType.Edit' -and !$c.IsOffscreen) {
+  if ($role -eq 'ControlType.Edit') {
     if ($name -in @('Address and search bar','Search or enter web address','Search with Google or enter address','Search or enter address')) {
       try { $v=$n.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value; $addresses+=@($v) } catch {}
     } elseif ($name -and $name -notmatch '(?i)password|passcode|verification|security code|one.time|credit card|api.key|token|credential') {
