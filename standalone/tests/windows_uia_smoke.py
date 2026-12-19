@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-from jarvis_app.screen import scan_uia
+from jarvis_app.screen import scan_uia,native_labels
 
 FORM=r"""
 $ErrorActionPreference='Stop'
@@ -40,7 +40,14 @@ def run_case(secret):
             assert marker.exists(),"Target did not open"
             hwnd=int(marker.read_text())
             time.sleep(.8)
-            result=scan_uia(hwnd,p.pid)
+            from ctypes import wintypes
+            pid=wintypes.DWORD()
+            ctypes.windll.user32.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+            ctypes.windll.user32.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+            assert pid.value==p.pid,(pid.value,p.pid)
+            native=native_labels(hwnd,pid.value)
+            print("Native control fixture:",native,flush=True)
+            result=scan_uia(hwnd,pid.value)
             if secret: assert result is None, result
             else: assert result and "Build completed" in result["text"] and result["status"]=="complete",result
         finally:
