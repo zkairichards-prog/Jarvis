@@ -47,7 +47,7 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $root=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$env:JARVIS_UIA_HWND))
-$walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+$walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
 $queue=[System.Collections.Generic.Queue[object]]::new()
 $queue.Enqueue($root); $labels=[System.Collections.Generic.List[string]]::new()
 $private=$false; $editable=$false; $count=0
@@ -61,7 +61,7 @@ while($queue.Count -gt 0 -and $count -lt 120) {
     $editable=$true
     continue
   }
-  if(-not $c.IsOffscreen -and $role -in @('ControlType.Text','ControlType.Button','ControlType.MenuItem','ControlType.TabItem','ControlType.StatusBar','ControlType.ProgressBar','ControlType.CheckBox','ControlType.RadioButton','ControlType.HeaderItem')) {
+  if(-not $c.IsOffscreen -and $role -in @('ControlType.Text','ControlType.Button','ControlType.MenuItem','ControlType.TabItem','ControlType.StatusBar','ControlType.ProgressBar','ControlType.CheckBox','ControlType.RadioButton','ControlType.HeaderItem','ControlType.Custom')) {
     if($c.Name -and $labels.Count -lt 60) { $labels.Add($c.Name.Substring(0,[Math]::Min(160,$c.Name.Length))) }
   }
   $child=$walker.GetFirstChild($node); $siblings=0

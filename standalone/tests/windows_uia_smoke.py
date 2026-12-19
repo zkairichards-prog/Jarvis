@@ -13,10 +13,13 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $f=New-Object System.Windows.Forms.Form
-$f.Text='JARVIS test target'; $f.Width=420; $f.Height=230
+$f.Text='JARVIS test target'; $f.Width=420; $f.Height=230; $f.StartPosition='CenterScreen'; $f.TopMost=$true
 $l=New-Object System.Windows.Forms.Label
 $l.Text='Build completed'; $l.Width=300; $l.Top=30
 $f.Controls.Add($l)
+$b=New-Object System.Windows.Forms.Button
+$b.Text='Build completed'; $b.Width=220; $b.Top=120
+$f.Controls.Add($b)
 if ($env:JARVIS_UIA_SECRET -eq 'yes') {
     $t=New-Object System.Windows.Forms.TextBox
     $t.Top=70; $t.Width=300; $t.UseSystemPasswordChar=$true; $t.Text='fixture secret'
@@ -36,6 +39,7 @@ def run_case(secret):
             while not marker.exists() and time.monotonic()<deadline and p.poll() is None: time.sleep(.1)
             assert marker.exists(),"Target did not open"
             hwnd=int(marker.read_text())
+            time.sleep(.8)
             result=scan_uia(hwnd,p.pid)
             if secret: assert result is None, result
             else: assert result and "Build completed" in result["text"] and result["status"]=="complete",result
