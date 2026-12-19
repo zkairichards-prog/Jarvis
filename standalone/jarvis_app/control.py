@@ -20,7 +20,7 @@ while ($q.Count -gt 0 -and $count -lt 500) {
  if ($c.IsPassword) { continue }
  $role=$c.ControlType.ProgrammaticName
  $name=[string]$c.Name
- if (!$c.IsOffscreen -and $name -and $name.Length -le 160 -and
+ if ($name -and $name.Length -le 160 -and
      $name -notmatch '(?i)password|credential|token|verification|security code|credit card|api.key') {
    if ($role -in @('ControlType.Button','ControlType.Edit','ControlType.MenuItem','ControlType.ListItem','ControlType.Text')) {
      $items+=@{name=$name;role=$role;node=$n}
