@@ -1,0 +1,66 @@
+name: JARVIS standalone Windows
+on:
+  push:
+    branches: [jarvis]
+    paths: ['standalone/**', '.github/workflows/jarvis-standalone.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Test independent runtime
+        working-directory: standalone
+        run: |
+          $env:PYTHONPATH = (Get-Location).Path
+          python -m unittest discover -s tests -v
+          if ($LASTEXITCODE) { throw 'Tests failed' }
+          python main.py --smoke
+          if ($LASTEXITCODE) { throw 'Smoke failed' }
+      - name: Package independent application
+        working-directory: standalone
+        run: |
+          python -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE) { throw 'Build dependencies failed' }
+          python -m PyInstaller --noconfirm --clean --windowed --name JARVIS main.py
+          if ($LASTEXITCODE) { throw 'PyInstaller failed' }
+          & 'C:\Program Files (x86)\NSIS\makensis.exe' installer/jarvis.nsi
+          if ($LASTEXITCODE) { throw 'NSIS failed' }
+      - name: Verify clean install and uninstall
+        working-directory: standalone
+        run: |
+          if (Get-Process -Name 'roamies*' -ErrorAction SilentlyContinue) { throw 'Unexpected upstream process' }
+          $p=Start-Process .\installer\JARVIS-Standalone-Setup.exe -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode) { throw 'Install failed' }
+          $dir=Join-Path $env:LOCALAPPDATA 'Programs\JARVIS'
+          $exe=Join-Path $dir 'JARVIS.exe'
+          if (!(Test-Path $exe)) { throw 'Executable missing' }
+          & $exe --smoke
+          # Windowed executables require an explicit wait.
+          $p=Start-Process $exe -ArgumentList '--smoke' -Wait -PassThru
+          if ($p.ExitCode) { throw 'Installed runtime smoke failed' }
+          $p=Start-Process $exe -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw 'Desktop exited on launch' }
+          Stop-Process -Id $p.Id
+          $p=Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -or (Test-Path $exe)) { throw 'Uninstall failed' }
+          $setup='installer/JARVIS-Standalone-Setup.exe'
+          (Get-AuthenticodeSignature $setup).Status | Set-Content installer/SIGNATURE.txt
+          (Get-FileHash $setup -Algorithm SHA256).Hash | Set-Content installer/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-Standalone-Windows-x64
+          path: |
+            standalone/installer/JARVIS-Standalone-Setup.exe
+            standalone/installer/SHA256.txt
+            standalone/installer/SIGNATURE.txt
