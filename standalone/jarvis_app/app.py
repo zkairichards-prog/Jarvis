@@ -15,6 +15,8 @@ from .engine import Worker
 from .lifecycle import data_root,startup_enabled,set_startup,window_geometry
 from .hotkeys import Hotkeys
 from .model import Ollama
+from .providers import configured_model
+from .voice import Speech, WakeListener
 from .store import Store
 from .tray import Tray
 from .tools import read_text,write_new
@@ -32,7 +34,11 @@ class App:
         style(root)
         self.store=store or Store(data_root())
         self.events=queue.Queue(); self.closed=False
-        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:Ollama(self.store.get("model","qwen3:4b"),fast_answers=self.store.get("fast_answers",False))))
+        self.speech=Speech()
+        self.wake=WakeListener(self.events.put)
+        self.wake_enabled=tk.BooleanVar(value=False)
+        self.watch=None; self.watch_pending=False; self.watch_next=0
+        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:configured_model({k:self.store.get(k,d) for k,d in {"provider":"local","model":"qwen3:4b","fast_answers":False,"hosted_model":"gpt-4.1-mini","hosted_context":False}.items()})))
         self.model_factory=model_factory
         self.agent_mode=tk.BooleanVar(value=False)
         self.semantic=tk.BooleanVar(value=bool(self.store.get("semantic_screen",False)))
@@ -133,6 +139,7 @@ class App:
         button(actions,"Open an app",self.open_app).pack(side="left")
         button(actions,"Read a file",self.attach_file).pack(side="left",padx=6)
         button(actions,"Attach image",self.attach_image).pack(side="left")
+        button(actions,"Capture window",self.capture_window).pack(side="left",padx=4)
         button(actions,"Project folder",self.attach_folder).pack(side="left",padx=6)
         chat=frame(p,FIELD,highlightbackground=BORDER,highlightthickness=1)
         chat.grid(row=1,column=0,sticky="nsew"); chat.grid_columnconfigure(0,weight=1); chat.grid_rowconfigure(0,weight=1)
@@ -153,6 +160,10 @@ class App:
         self.input.bind("<Return>",self.on_enter)
         bar=frame(compose); bar.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(8,0))
         button(bar,"Talk",self.talk).pack(side="left")
+        button(bar,"Stop speech",self.stop_speech).pack(side="left",padx=4)
+        button(bar,"Browser",self.browser_dialog).pack(side="left")
+        button(bar,"Watch finish",self.start_watch).pack(side="left",padx=4)
+        button(bar,"Open URL",self.open_url).pack(side="left")
         button(bar,"Use screen",self.attach_screen).pack(side="left",padx=6)
         button(bar,"Save last reply",self.save_reply).pack(side="left")
         button(bar,"Send",self.submit,True).pack(side="right")
@@ -206,6 +217,8 @@ class App:
             if parent: context=(context+"\nPredecessor result (untrusted evidence):\n"+parent)[:10000]
             self.current_scoped=bool(workspace or image or context)
             session=ToolSession(workspace,status=status) if (agent or workspace) and image is None else None
+            if self.store.get("provider","local")=="hosted" and (session is not None or image is not None) and not model_name:
+                raise ValueError("Select local provider for tool tasks or images.")
             self.worker.start(ident,context,[] if self.current_scoped else self.history,image,Ollama(model_name) if model_name else None,session=session)
             if ident in self.manual_queue: self.manual_queue.remove(ident)
             self.append("JARVIS\n","jarvis"); self.status_var.set("Using scoped tools" if session else "Working")
@@ -260,10 +273,17 @@ class App:
                 self.append(f"CPU usage: {val.get('cpu_load_percent','Unavailable')}% · Logical processors: {val.get('logical_processors')}\nMemory: {val.get('memory_available_mb','Unavailable')} MB available / {val.get('memory_total_mb','Unavailable')} MB total\n","system")
         elif kind=="dictation":
             self.dictating=False
+            if self.wake_enabled.get():
+                try: self.wake.start()
+                except Exception:
+                    self.wake_enabled.set(False)
             if event[1]:
                 self.show("Command"); self.input.insert("end",event[1]); self.status_var.set("Dictation ready · review and send")
             else: self.status_var.set("No speech detected")
         elif kind=="speech_error":
+            if self.wake_enabled.get() and not self.wake.process:
+                try: self.wake.start()
+                except Exception: self.wake_enabled.set(False)
             self.dictating=False; self.speaking=False
             self.status_var.set("Speech unavailable"); self.append("Speech unavailable. Check Windows speech language and microphone settings.\n","system")
         elif kind=="spoken": self.speaking=False
@@ -284,6 +304,32 @@ class App:
                 elif state!="self" or time.monotonic()-self.screen_at>12:
                     self.screen=None
                     if self.pending_context.startswith("Recent screen context: "): self.clear_attachment()
+        elif kind=="wake":
+            if self.wake_enabled.get() and event[1]==self.wake.generation and not self.dictating:
+                self.stop_speech(); self.talk()
+        elif kind=="wake_closed":
+            if event[1]==self.wake.generation:
+                self.wake.stop(); self.wake_enabled.set(False)
+                self.status_var.set("Wake listener unavailable")
+        elif kind=="window_image":
+            if self.monitor.get() and self.semantic.get() and event[1]==self.screen_generation:
+                self.clear_attachment(); self.pending_image=event[2]
+                self.pending_model=self.store.get("vision_model","qwen3-vl:4b-instruct")
+                self.attachment.set("Window image · one local request")
+        elif kind=="watch_result":
+            self.watch_pending=False
+            _,watch,value=event
+            if self.watch is watch:
+                result=watch.observe(value,time.monotonic())
+                if result in ("finished","timeout","access unavailable","stopped"):
+                    self.watch=None
+                    self.status_var.set("Completion watch · "+result)
+                    self.append("Completion watch · "+result+"\n","system")
+        elif kind=="browser_action":
+            self.store.resolve(event[1],event[2])
+            messagebox.showinfo("Browser action",event[3],parent=self.root)
+        elif kind=="browser_snapshot": self.browser_result(*event[1])
+        elif kind=="browser_error": messagebox.showinfo("Browser",event[1],parent=self.root)
         elif kind=="hotkeys": self.hotkey_status.set("Ctrl+Alt+J opens JARVIS · Ctrl+Alt+X stops a job" if event[1] else "One or more global shortcuts are already in use.")
         elif kind=="restore": self.restore()
         elif kind=="stop": self.stop()
@@ -299,6 +345,7 @@ class App:
     def tick(self):
         if self.closed: return
         now=time.monotonic()
+        self.poll_watch(now)
         if now-self.last_power>=15:
             self.power=power_status(); self.last_power=now
         self.store.due()
@@ -328,8 +375,11 @@ class App:
         self.root.after(1000,self.tick)
 
     def stop(self):
+        self.stop_speech()
+        if self.watch:
+            self.watch.stop(); self.watch=None
         if self.worker.active:
-            self.worker.stop(); self.status_var.set("Stopping — waiting for local model")
+            self.worker.stop(); self.status_var.set("Stopping — waiting for model")
 
     def probe_models(self):
         if self.probing: return
@@ -358,6 +408,7 @@ class App:
     def talk(self):
         if self.dictating:
             return
+        if self.wake_enabled.get(): self.wake.stop()
         self.dictating=True; self.status_var.set("Listening for up to 8 seconds…")
         def run():
             try: self.events.put(("dictation",listen()))
@@ -368,8 +419,102 @@ class App:
         if self.speaking: return
         self.speaking=True
         def run():
-            try: speak(text); self.events.put(("spoken",))
+            try: self.speech.speak(text); self.events.put(("spoken",))
             except Exception: self.events.put(("speech_error",))
+        threading.Thread(target=run,daemon=True).start()
+
+    def toggle_wake(self):
+        if not self.wake_enabled.get():
+            self.wake.stop(); return
+        try:
+            if not self.wake.start(): raise RuntimeError("Windows speech is unavailable.")
+        except Exception as e:
+            self.wake_enabled.set(False); messagebox.showerror("Wake word",str(e),parent=self.root)
+
+    def stop_speech(self):
+        self.speech.stop()
+        self.speaking=False
+
+    def browser_dialog(self):
+        # UIA needs the browser in the foreground. Never type into a guessed target.
+        if not messagebox.askokcancel("Browser inspection","After OK, switch to the browser within 3 seconds. Only supported accessibility controls are inspected.",parent=self.root): return
+        self.root.after(3000,self.inspect_browser)
+
+    def inspect_browser(self):
+        from .browser import foreground_action
+        def run():
+            try: self.events.put(("browser_snapshot",foreground_action("inspect")))
+            except Exception as e: self.events.put(("browser_error",str(e)))
+        threading.Thread(target=run,daemon=True).start()
+
+    def browser_result(self,identity,data):
+        from .browser import foreground_action
+        self.restore()
+        win=tk.Toplevel(self.root); win.title("Browser controls · verified target")
+        win.geometry("540x320")
+        tk.Label(win,text="Select an exact accessible tab or field. Switch back to the browser after choosing.",wraplength=510).pack(padx=12,pady=10)
+        tabs=data.get("tabs") or []; fields=data.get("fields") or []
+        controls=data.get("controls") or []
+        names=[("select",x) for x in tabs]+[("fill",x) for x in fields]+[("click",x) for x in controls]
+        choice=ttk.Combobox(win,state="readonly",values=[op+" · "+name for op,name in names]); choice.pack(fill="x",padx=12)
+        if names: choice.current(0)
+        entry=tk.Text(win,height=5); entry.pack(fill="both",expand=True,padx=12,pady=8)
+        tk.Label(win,text="Text is filled without submitting. Password fields are excluded.").pack()
+        def execute():
+            if choice.current()<0: return
+            op,name=names[choice.current()]; value=entry.get("1.0","end-1c") if op=="fill" else ""
+            if op=="fill" and not value: return
+            if op=="click" and not messagebox.askyesno("Confirm click","Click this browser button? It may submit or change data.\n\n"+name,parent=win): return
+            import uuid
+            action=uuid.uuid4().hex
+            self.store.intent(action,"browser",op+" · "+name)
+            win.destroy()
+            def run():
+                try:
+                    _,r=foreground_action(op,name,value,identity)
+                    # SetValue is verified by full readback; Invoke does not prove a page outcome.
+                    verified=bool(r.get("ok")) and op in ("fill","select")
+                    self.events.put(("browser_action",action,verified,
+                        "Text verified without submission." if verified and op=="fill" else
+                        "Tab selection requested; inspect the browser." if op=="select" else
+                        "Click requested; inspect the outcome before repeating."))
+                except Exception:
+                    self.events.put(("browser_action",action,False,"Action stopped or outcome uncertain. Inspect the browser before retrying."))
+            self.root.after(3000,lambda:threading.Thread(target=run,daemon=True).start())
+        ttk.Button(win,text="Switch to browser, then apply in 3 seconds",command=execute).pack(pady=8)
+
+    def open_url(self):
+        url=simpledialog.askstring("Open browser tab","HTTPS address",parent=self.root)
+        if url:
+            from .navigation import open_url
+            try: open_url(url)
+            except (ValueError,RuntimeError) as e: messagebox.showerror("Browser",str(e),parent=self.root)
+
+    def start_watch(self):
+        from .browser import browser_windows,CompletionWatch
+        if self.watch:
+            self.watch.stop(); self.watch=None
+            self.status_var.set("Watch stopped"); return
+        windows=[w for w in browser_windows() if "chatgpt" in w["title"].casefold()]
+        if not windows:
+            messagebox.showinfo("Completion watch","No ChatGPT browser window is available.",parent=self.root); return
+        options="\n".join(str(i+1)+". "+w["title"] for i,w in enumerate(windows))
+        index=simpledialog.askinteger("Completion watch","Choose a ChatGPT window to watch read-only (up to 10 minutes).\nRun again to stop.\n"+options,minvalue=1,maxvalue=len(windows),parent=self.root)
+        if not index: return
+        watch=CompletionWatch(); watch.start(windows[index-1],time.monotonic())
+        self.watch=watch; self.watch_next=0; self.status_var.set("Completion watch active · select Watch finish to stop")
+
+    def poll_watch(self,now):
+        if not self.watch or self.watch_pending or now<self.watch_next: return
+        from .browser import request,browser_windows
+        watch=self.watch; info=watch.info; self.watch_pending=True; self.watch_next=now+3
+        def run():
+            try:
+                if not any(all(w[k]==info[k] for k in ("hwnd","pid","title")) for w in browser_windows()):
+                    raise ValueError("Window changed")
+                value=request(info)
+            except Exception: value={}
+            self.events.put(("watch_result",watch,value))
         threading.Thread(target=run,daemon=True).start()
 
     def clear_attachment(self):
@@ -403,6 +548,21 @@ class App:
             self.agent_mode.set(True)
             self.attachment.set("Read-only project scope: "+workspace.root.name+" · one request")
         except Exception as e: messagebox.showerror("Folder unavailable",str(e),parent=self.root)
+
+    def capture_window(self):
+        if not self.monitor.get() or not self.semantic.get():
+            messagebox.showinfo("Window capture","Enable quiet screen context and accessible labels in Settings first.",parent=self.root); return
+        if not messagebox.askokcancel("Capture window","Switch to Calculator, Notepad or Paint within 3 seconds. Only non-editable supported windows can be captured. The image stays in memory for one local request.",parent=self.root): return
+        generation=self.screen_generation
+        def run():
+            from .visual import capture
+            try:
+                # Read Tk-owned settings only on the UI thread, before starting.
+                image=capture(exclusions)
+                self.events.put(("window_image",generation,image))
+            except Exception as e: self.events.put(("browser_error",str(e)))
+        exclusions=self.store.get("exclusions",[])
+        self.root.after(3000,lambda:threading.Thread(target=run,daemon=True).start())
 
     def attach_image(self):
         filename=filedialog.askopenfilename(parent=self.root,title="Choose an image for local analysis",filetypes=[("Images","*.png *.jpg *.jpeg")])
@@ -566,6 +726,8 @@ class App:
         bar=frame(p); bar.pack(fill="x")
         button(bar,"Add memory",self.add_memory,True).pack(side="left")
         button(bar,"Forget selected",self.remove_memory).pack(side="left",padx=5)
+        button(bar,"Edit",self.edit_memory).pack(side="left")
+        button(bar,"Export",self.export_memory).pack(side="left",padx=5)
         self.memory_search=tk.StringVar()
         search=ttk.Entry(bar,textvariable=self.memory_search,width=20); search.pack(side="right")
         self.memory_search.trace_add("write",lambda *_:self.refresh_memory())
@@ -589,6 +751,22 @@ class App:
         if value:
             try: self.store.remember(value); self.refresh_memory()
             except ValueError as e: messagebox.showerror("Cannot save",str(e),parent=self.root)
+
+    def edit_memory(self):
+        selection=self.memory_table.selection()
+        if not selection: return
+        ident=selection[0]
+        value=simpledialog.askstring("Edit memory","Saved fact",initialvalue=self.memory_rows[ident]["text"],parent=self.root)
+        if value is not None:
+            try: self.store.edit_memory(ident,value); self.refresh_memory()
+            except ValueError as e: messagebox.showerror("Cannot edit",str(e),parent=self.root)
+
+    def export_memory(self):
+        import json
+        path=filedialog.asksaveasfilename(parent=self.root,defaultextension=".json",filetypes=[("JSON","*.json")])
+        if path:
+            try: Path(path).write_text(json.dumps(self.store.export_memory(),ensure_ascii=False,indent=2),encoding="utf-8")
+            except OSError as e: messagebox.showerror("Export failed",str(e),parent=self.root)
 
     def remove_memory(self):
         if self.memory_table.selection() and messagebox.askyesno("Forget memory","Remove this saved fact?",parent=self.root):
@@ -655,10 +833,21 @@ class App:
         self.model_detail.pack(anchor="w",pady=5)
         ttk.Checkbutton(c,text="Prefer faster answers (skip model thinking when supported)",variable=self.fast,command=lambda:self.store.set("fast_answers",self.fast.get())).pack(anchor="w")
         label(c,"Ollama connects only at 127.0.0.1. Install or start Ollama separately; no cloud provider or API key is required.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(0,12))
+        label(c,"Optional hosted model",size=16,weight="bold").pack(anchor="w",pady=8)
+        self.provider=tk.StringVar(value=self.store.get("provider","local"))
+        self.hosted_model=tk.StringVar(value=self.store.get("hosted_model","gpt-4.1-mini"))
+        self.hosted_context=tk.BooleanVar(value=self.store.get("hosted_context",False))
+        row=frame(c); row.pack(fill="x")
+        ttk.Combobox(row,textvariable=self.provider,values=("local","hosted"),state="readonly",width=10).pack(side="left")
+        ttk.Entry(row,textvariable=self.hosted_model).pack(side="left",fill="x",expand=True,padx=6)
+        button(row,"Save provider",self.save_provider).pack(side="left")
+        ttk.Checkbutton(c,text="Allow local memory and conversation context to be sent to hosted provider",variable=self.hosted_context).pack(anchor="w")
+        label(c,"Hosted OpenAI requests require OPENAI_API_KEY in the app environment. Hosted requests may incur charges. Vision and tools remain local.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=4)
         ttk.Separator(c).pack(fill="x",pady=5)
         label(c,"Startup and voice",size=16,weight="bold").pack(anchor="w",pady=8)
         self.startup=tk.BooleanVar(value=startup_enabled())
         ttk.Checkbutton(c,text="Start JARVIS when I sign in to Windows",variable=self.startup,command=self.toggle_startup).pack(anchor="w")
+        ttk.Checkbutton(c,text="Listen locally for Hey JARVIS (microphone stays active until switched off)",variable=self.wake_enabled,command=self.toggle_wake).pack(anchor="w")
         for text,var,key in [
             ("Continue running when I close the window",self.background,"background"),
             ("Read completed answers aloud",self.voice,"voice"),
@@ -688,6 +877,16 @@ class App:
         button(row,"Open data folder",self.open_data).pack(side="left")
         button(row,"Quit JARVIS",self.quit).pack(side="right")
         label(c,"Manual updates only. No signed update feed is configured.",color=MUTED,size=9).pack(anchor="w",pady=(0,8))
+
+    def save_provider(self):
+        from .providers import Hosted
+        try:
+            Hosted(self.hosted_model.get().strip())
+            if self.provider.get()=="hosted" and not messagebox.askyesno("Enable hosted provider?","Your messages will be sent to OpenAI and may incur charges. Local context is sent only if separately enabled.",parent=self.root): return
+            if self.hosted_context.get() and not messagebox.askyesno("Share local context?","Allow saved facts and conversation history to be sent to the hosted provider?",parent=self.root): return
+            for k,v in (("provider",self.provider.get()),("hosted_model",self.hosted_model.get().strip()),("hosted_context",self.hosted_context.get())): self.store.set(k,v)
+            self.model_var.set("Hosted · "+self.hosted_model.get() if self.provider.get()=="hosted" else "Local · "+self.store.get("model","qwen3:4b"))
+        except Exception as e: messagebox.showerror("Provider settings",str(e),parent=self.root)
 
     def save_models(self):
         try:
@@ -744,6 +943,8 @@ class App:
             self.worker.stop()
             r=self.store.job(self.worker.active)
             self.store.transition(r["id"],"running","paused","Application exited",r["result"])
+        self.speech.stop()
+        self.wake.stop()
         self.tray.stop(); self.hotkeys.stop()
         self.store.close()
         self.root.destroy()

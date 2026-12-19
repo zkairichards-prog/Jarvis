@@ -1,4 +1,4 @@
-# JARVIS Standalone 1.2.0 — Scoped Intelligence
+# JARVIS Standalone 1.3.0 — Desktop Parity Preview
 
 Windows x64 desktop assistant. Independent native Python/Tk, SQLite,
 Windows speech, Windows UI Automation and loopback Ollama. No legacy
@@ -43,7 +43,9 @@ The old implementation remains separately available and licensed.
    reduced on battery. Type "PC status" for an actual host resource query.
 8. Memory only stores facts you explicitly save. Optional spoken replies
    remain available; responses using selected context are not spoken.
-   No continuous microphone recording or wake word.
+   Optional local wake recognition is enabled only for the current session. Stop speech interrupts synthesis.
+9. Browser controls use Windows accessibility. Switch to the browser before applying a selected action. Watch finish observes a selected ChatGPT window without focusing it; stop it with the same button or Stop job. UIA support varies by browser.
+10. Capture window explicitly attaches a local, in-memory image of a supported non-editable window. Hosted OpenAI text is opt-in; set OPENAI_API_KEY in the process environment. Local context sharing is separately opt-in. Memory can be edited or exported.
 
 Data: %LOCALAPPDATA%\JARVIS (SQLite, startup log). Data is not encrypted at
 rest; uninstall preserves it. No migration of old Roamies data. Startup
@@ -55,8 +57,7 @@ Source and installed desktop smoke tests exercise the real UI with a fixture
 model (including tool calls). The native Windows accessibility integration
 test uses a synthetic WinForms window and password control. There is still
 no live Ollama model benchmark on the user's RTX 5060. Voice and local image
-inference depend on user installation. No general OCR, browser agent, arbitrary
-desktop input, external sends, destructive actions, or automatic app rewriting.
+inference depend on user installation. No general OCR, arbitrary desktop input, autonomous external sends, destructive actions, or automatic app rewriting. Browser UIA and wake word require live Windows verification. See RELEASE-1.3.0.md.
 No full legacy capability parity. No administrator or credential access.
 
 ## Build (Windows x64)

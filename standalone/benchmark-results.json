@@ -1,0 +1,15 @@
+{
+  "scope": "synthetic SQLite memory retrieval, same implementation cold vs cached; not end-to-end inference",
+  "platform": "posix",
+  "cold": {
+    "n": 30,
+    "p50_ms": 16.810254999999998,
+    "p95_ms": 20.789662
+  },
+  "cached": {
+    "n": 100,
+    "p50_ms": 2.4111165,
+    "p95_ms": 4.058628
+  },
+  "python_peak_bytes": 1017210
+}

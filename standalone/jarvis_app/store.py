@@ -59,6 +59,16 @@ class Store:
         with self.db: self.db.execute("DELETE FROM memory WHERE id=?",(ident,))
         self._memory_cache.clear()
 
+    def edit_memory(self, ident, text):
+        if not text.strip() or len(text)>2000: raise ValueError("Memory must contain 1–2000 characters")
+        with self.db:
+            cur=self.db.execute("UPDATE memory SET text=? WHERE id=?",(text.strip(),ident))
+            if not cur.rowcount: raise ValueError("Memory not found.")
+        self._memory_cache.clear()
+
+    def export_memory(self):
+        return [dict(r) for r in self.db.execute("SELECT id,text,scope,created FROM memory ORDER BY created")]
+
     def enqueue(self, goal):
         if not goal.strip() or len(goal)>4000: raise ValueError("Enter a task of 1–4000 characters.")
         ident=uuid.uuid4().hex
