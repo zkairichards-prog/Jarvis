@@ -23,6 +23,9 @@ class Store:
         CREATE TABLE IF NOT EXISTS ledger(id TEXT PRIMARY KEY,job TEXT NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,goal TEXT NOT NULL,interval INTEGER NOT NULL,
           next REAL NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS conversation(seq INTEGER PRIMARY KEY AUTOINCREMENT,role TEXT NOT NULL,text TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,steps TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS reminders(id TEXT PRIMARY KEY,text TEXT NOT NULL,due REAL NOT NULL,state TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS dependencies(child TEXT PRIMARY KEY,parent TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY,routine TEXT NOT NULL,job TEXT NOT NULL,scheduled REAL NOT NULL);
         """)
@@ -68,6 +71,53 @@ class Store:
 
     def export_memory(self):
         return [dict(r) for r in self.db.execute("SELECT id,text,scope,created FROM memory ORDER BY created")]
+
+    def conversation(self,limit=12):
+        rows=self.db.execute("SELECT role,text FROM conversation ORDER BY seq DESC LIMIT ?",(limit,)).fetchall()
+        return [{"role":r["role"],"content":r["text"]} for r in reversed(rows)]
+
+    def record_turn(self,question,answer):
+        with self.db:
+            self.db.executemany("INSERT INTO conversation(role,text) VALUES (?,?)",
+                [("user",question[:4000]),("assistant",answer[:12000])])
+            self.db.execute("DELETE FROM conversation WHERE seq NOT IN (SELECT seq FROM conversation ORDER BY seq DESC LIMIT 12)")
+
+    def clear_conversation(self):
+        with self.db: self.db.execute("DELETE FROM conversation")
+
+    def save_skill(self,name,description,steps,ident=None):
+        from .skills import validate
+        name,description,steps=validate(name,description,steps)
+        ident=ident or uuid.uuid4().hex
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO skills VALUES (?,?,?,?)",(ident,name,description,steps))
+        return ident
+
+    def skills(self):
+        return [dict(r) for r in self.db.execute("SELECT * FROM skills ORDER BY name")]
+
+    def delete_skill(self,ident):
+        with self.db: self.db.execute("DELETE FROM skills WHERE id=?",(ident,))
+
+    def remind(self,text,due):
+        if not text.strip() or len(text)>500: raise ValueError("Use a short reminder.")
+        ident=uuid.uuid4().hex
+        with self.db: self.db.execute("INSERT INTO reminders VALUES (?,?,?,'pending')",(ident,text.strip(),due))
+        return ident
+
+    def reminders(self):
+        return [dict(r) for r in self.db.execute("SELECT * FROM reminders ORDER BY due")]
+
+    def claim_reminders(self,now=None):
+        now=time.time() if now is None else now
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            rows=self.db.execute("SELECT * FROM reminders WHERE state='pending' AND due<=?",(now,)).fetchall()
+            self.db.executemany("UPDATE reminders SET state='delivered' WHERE id=?",[(r["id"],) for r in rows])
+        return [dict(r) for r in rows]
+
+    def dismiss_reminder(self,ident):
+        with self.db: self.db.execute("UPDATE reminders SET state='dismissed' WHERE id=?",(ident,))
 
     def enqueue(self, goal):
         if not goal.strip() or len(goal)>4000: raise ValueError("Enter a task of 1–4000 characters.")

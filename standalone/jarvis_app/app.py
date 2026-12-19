@@ -38,9 +38,13 @@ class App:
         self.wake=WakeListener(self.events.put)
         self.wake_enabled=tk.BooleanVar(value=False)
         self.watch=None; self.watch_pending=False; self.watch_next=0
+        from .focus import Focus
+        from .guidance import Guidance
+        self.focus=Focus(); self.guidance=Guidance(); self.next_focus=0
         self.worker=Worker(self.store,self.events.put,model_factory or (lambda:configured_model({k:self.store.get(k,d) for k,d in {"provider":"local","model":"qwen3:4b","fast_answers":False,"hosted_model":"gpt-4.1-mini","hosted_context":False}.items()})))
         self.model_factory=model_factory
         self.agent_mode=tk.BooleanVar(value=False)
+        self.web_enabled=tk.BooleanVar(value=bool(self.store.get("web_tools",False)))
         self.semantic=tk.BooleanVar(value=bool(self.store.get("semantic_screen",False)))
         self.battery_guard=tk.BooleanVar(value=bool(self.store.get("battery_guard",True)))
         self.screen_interval=tk.StringVar(value=str(self.store.get("screen_interval",3)))
@@ -52,7 +56,7 @@ class App:
         self.motion=tk.BooleanVar(value=bool(self.store.get("motion",True)))
         self.fast=tk.BooleanVar(value=bool(self.store.get("fast_answers",False)))
         self.screen=None; self.screen_generation=0; self.screen_at=0; self.screen_refreshing=False
-        self.history=[]; self.manual_queue=[]; self.task_scopes={}; self.current_scoped=False; self.current_result=""; self.last_checkpoint=0
+        self.history=self.store.conversation(); self.manual_queue=[]; self.task_scopes={}; self.current_scoped=False; self.current_result=""; self.last_checkpoint=0
         self.current_chat=None; self.dictating=False; self.speaking=False
         self.model_status="Ollama · checking"; self.probing=False; self.model_generation=0
         self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None; self.pending_workspace=None
@@ -87,7 +91,7 @@ class App:
         label(brand,"J A R V I S",SIDE,CYAN,20,"bold").pack(anchor="w")
         label(brand,"PERSONAL OPERATING ASSISTANT",SIDE,MUTED,8).pack(anchor="w",pady=(5,0))
         nav=frame(sidebar,SIDE); nav.pack(fill="x",padx=12,pady=18)
-        for name,desc in [("Command","Chat and tools"),("Tasks","Background work"),("Memory","Saved knowledge"),("Routines","Scheduled jobs"),("Settings","Models and privacy")]:
+        for name,desc in [("Command","Chat and tools"),("Tasks","Background work"),("Memory","Saved knowledge"),("Routines","Scheduled jobs"),("Tools","Skills and focus"),("Settings","Models and privacy")]:
             b=tk.Button(nav,text=name+"\n"+desc,justify="left",anchor="w",bg=SIDE,fg=MUTED,
                         activebackground=PANEL,activeforeground=TEXT,relief="flat",bd=0,
                         font=(FONT,11),padx=15,pady=9,command=lambda n=name:self.show(n))
@@ -110,7 +114,7 @@ class App:
         tk.Label(foot,textvariable=self.screen_var,bg=BG,fg=MUTED,font=(FONT,9)).pack(side="left")
         button(foot,"Stop job",self.stop).pack(side="right")
         button(foot,"Minimize",self.hide).pack(side="right",padx=(0,7))
-        self._command(); self._tasks(); self._memory(); self._routines(); self._settings()
+        self._command(); self._tasks(); self._memory(); self._routines(); self._tools_page(); self._settings()
 
     def page_frame(self,name):
         p=frame(self.host); p.grid(row=0,column=0,sticky="nsew"); self.pages[name]=p; return p
@@ -118,7 +122,7 @@ class App:
     def show(self,name):
         self.page=name
         self.pages[name].tkraise()
-        self.title.configure(text={"Command":"Command center","Tasks":"Task manager","Memory":"Memory","Routines":"Routines","Settings":"Settings"}[name])
+        self.title.configure(text={"Command":"Command center","Tasks":"Task manager","Memory":"Memory","Routines":"Routines","Tools":"Tools and guidance","Settings":"Settings"}[name])
         for n,b in self.nav_buttons.items(): b.configure(bg=PANEL if n==name else SIDE,fg=TEXT if n==name else MUTED)
         if name=="Tasks": self.refresh_tasks()
         elif name=="Memory": self.refresh_memory()
@@ -162,11 +166,18 @@ class App:
         for i,(title,action) in enumerate([
             ("Talk",self.talk),("Stop speech",self.stop_speech),("Browser",self.browser_dialog),
             ("Watch finish",self.start_watch),("Open URL",self.open_url),("Use screen",self.attach_screen),
-            ("Save reply",self.save_reply)]):
+            ("Save reply",self.save_reply),("Desktop",self.desktop_dialog),("New chat",self.new_chat)]):
             button(bar,title,action).grid(row=i//4,column=i%4,sticky="w",padx=(0,5),pady=2)
         bar.grid_columnconfigure(4,weight=1)
         ttk.Checkbutton(bar,text="Use tools",variable=self.agent_mode).grid(row=0,column=4,sticky="e")
         button(bar,"Send",self.submit,True).grid(row=1,column=4,sticky="e")
+
+    def new_chat(self):
+        if self.worker.active: return
+        if not messagebox.askyesno("New chat","Clear saved conversation context? Task history and saved facts remain.",parent=self.root): return
+        self.store.clear_conversation(); self.history=[]
+        self.log.configure(state="normal"); self.log.delete("1.0","end"); self.log.configure(state="disabled")
+        self.append("New conversation.\n","system")
 
     def on_enter(self,event):
         if event.state & 1: return None
@@ -215,7 +226,8 @@ class App:
             parent=self.store.parent_result(ident)
             if parent: context=(context+"\nPredecessor result (untrusted evidence):\n"+parent)[:10000]
             self.current_scoped=bool(workspace or image or context)
-            session=ToolSession(workspace,status=status) if (agent or workspace) and image is None else None
+            from .knowledge import Encyclopedia
+            session=ToolSession(workspace,status=status,web=Encyclopedia() if self.store.get("web_tools",False) else None) if (agent or workspace) and image is None else None
             if self.store.get("provider","local")=="hosted" and (session is not None or image is not None) and not model_name:
                 raise ValueError("Select local provider for tool tasks or images.")
             self.worker.start(ident,context,[] if self.current_scoped else self.history,image,Ollama(model_name) if model_name else None,session=session)
@@ -257,7 +269,8 @@ class App:
                 self.append("Response complete.\n","system")
                 if not self.current_scoped:
                     self.history.extend([{"role":"user","content":self.current_chat or ""},{"role":"assistant","content":result}])
-                    self.history=self.history[-6:]
+                    self.history=self.history[-12:]
+                    self.store.record_turn(self.current_chat or "",result)
                 if self.voice.get() and not self.current_scoped: self.speak_result(result)
             elif state=="paused": self.append("Job paused. Resume it from Tasks.\n","system")
             elif state=="cancelled": self.append("Job cancelled.\n","system")
@@ -324,6 +337,14 @@ class App:
                     self.watch=None
                     self.status_var.set("Completion watch · "+result)
                     self.append("Completion watch · "+result+"\n","system")
+        elif kind=="page_read":
+            if event[1]:
+                win=tk.Toplevel(self.root); win.title("Read-only page text")
+                t=textbox(win,False,16); t.pack(fill="both",expand=True,padx=10,pady=10)
+                t.configure(state="normal"); t.insert("1.0",event[1]); t.configure(state="disabled")
+                button(win,"Use as context",lambda:self.use_page(event[1],win)).pack(pady=8)
+            else: messagebox.showinfo("Page","No accessible document text found.",parent=self.root)
+        elif kind=="desktop_snapshot": self.desktop_result(*event[1])
         elif kind=="browser_action":
             self.store.resolve(event[1],event[2])
             messagebox.showinfo("Browser action",event[3],parent=self.root)
@@ -347,6 +368,20 @@ class App:
         self.poll_watch(now)
         if now-self.last_power>=15:
             self.power=power_status(); self.last_power=now
+        for reminder in self.store.claim_reminders():
+            messagebox.showinfo("JARVIS reminder",reminder["text"],parent=self.root)
+        if self.focus.until and time.time()>=self.focus.until:
+            self.focus.stop(); self.status_var.set("Focus session finished")
+        elif self.focus.until and now>=self.next_focus:
+            self.next_focus=now+20
+            from .desktop import foreground_context
+            state,title=foreground_context(self.store.get("exclusions",[]))
+            if state=="ok":
+                from .focus import distraction
+                hit=distraction("foreground",title, self.store.get("focus_distractions",["YouTube","Reddit","Steam","Netflix","TikTok"]))
+                if hit and hit==self.focus.hit and time.time()-self.focus.last>=180:
+                    self.focus.last=time.time(); self.status_var.set("Focus reminder · "+hit)
+                self.focus.hit=hit
         self.store.due()
         self.store.release_followups()
         self.run_next()
@@ -455,6 +490,15 @@ class App:
         tabs=data.get("tabs") or []; fields=data.get("fields") or []
         controls=data.get("controls") or []
         names=[("select",x) for x in tabs]+[("fill",x) for x in fields]+[("click",x) for x in controls]
+        def read_page():
+            win.destroy()
+            def run():
+                try:
+                    _,r=foreground_action("read",expected=identity)
+                    self.events.put(("page_read","\n".join(r.get("documents",[]))))
+                except Exception: self.events.put(("browser_error","Page unavailable or changed."))
+            self.root.after(3000,lambda:threading.Thread(target=run,daemon=True).start())
+        ttk.Button(win,text="Read page in 3 seconds",command=read_page).pack(pady=4)
         choice=ttk.Combobox(win,state="readonly",values=[op+" · "+name for op,name in names]); choice.pack(fill="x",padx=12)
         if names: choice.current(0)
         entry=tk.Text(win,height=5); entry.pack(fill="both",expand=True,padx=12,pady=8)
@@ -488,6 +532,11 @@ class App:
             from .navigation import open_url
             try: open_url(url)
             except (ValueError,RuntimeError) as e: messagebox.showerror("Browser",str(e),parent=self.root)
+
+    def use_page(self,text,win):
+        self.clear_attachment(); self.pending_context=text[:10000]
+        self.attachment.set("Page text attached · review before sending")
+        win.destroy(); self.show("Command")
 
     def start_watch(self):
         from .browser import browser_windows,CompletionWatch
@@ -802,6 +851,109 @@ class App:
     def remove_routine(self):
         if self.routine_table.selection() and messagebox.askyesno("Remove routine","Remove the schedule? Existing task history will remain.",parent=self.root):
             self.store.remove_routine(self.routine_table.selection()[0]); self.refresh_routines()
+
+    def _tools_page(self):
+        p=self.page_frame("Tools")
+        label(p,"Workflows and focus",size=17,weight="bold").pack(anchor="w")
+        label(p,"User-authored instructions never grant tool permissions.",color=MUTED).pack(anchor="w",pady=8)
+        bar=frame(p); bar.pack(fill="x")
+        button(bar,"New skill",self.new_skill,True).pack(side="left")
+        button(bar,"Remove skill",self.remove_skill).pack(side="left",padx=5)
+        self.skill_list=ttk.Combobox(p,state="readonly"); self.skill_list.pack(fill="x",pady=8)
+        self.skill_list.bind("<<ComboboxSelected>>",lambda _:self.show_skill())
+        self.skill_text=textbox(p,False,4); self.skill_text.pack(fill="x")
+        ttk.Checkbutton(p,text="Allow public Wikipedia search in tool tasks (queries leave this PC)",
+            variable=self.web_enabled,command=lambda:self.store.set("web_tools",self.web_enabled.get())).pack(anchor="w",pady=8)
+        row=frame(p); row.pack(fill="x",pady=8)
+        button(row,"Set reminder",self.new_reminder).pack(side="left")
+        button(row,"Start focus",self.start_focus).pack(side="left",padx=5)
+        button(row,"Stop focus",lambda:self.focus.stop()).pack(side="left")
+        button(row,"Guided steps",self.guide).pack(side="left",padx=5)
+        self.reminder_list=label(p,"",color=MUTED,wraplength=590,justify="left")
+        self.reminder_list.pack(anchor="w")
+        self.refresh_skills()
+
+    def refresh_skills(self):
+        self.skill_rows=self.store.skills()
+        self.skill_list.configure(values=[r["name"] for r in self.skill_rows])
+        if self.skill_rows: self.skill_list.current(0)
+        else: self.skill_list.set("")
+        self.show_skill()
+        self.reminder_list.configure(text="Pending reminders: "+", ".join(r["text"] for r in self.store.reminders() if r["state"]=="pending"))
+
+    def show_skill(self):
+        i=self.skill_list.current()
+        value=self.skill_rows[i]["steps"] if 0<=i<len(self.skill_rows) else ""
+        self.skill_text.configure(state="normal"); self.skill_text.delete("1.0","end")
+        self.skill_text.insert("1.0",value); self.skill_text.configure(state="disabled")
+
+    def new_skill(self):
+        name=simpledialog.askstring("New skill","Name",parent=self.root)
+        if not name: return
+        desc=simpledialog.askstring("New skill","When should this workflow be used?",parent=self.root)
+        if not desc: return
+        win=tk.Toplevel(self.root); win.title("Workflow steps")
+        t=tk.Text(win,width=55,height=12); t.pack(fill="both",expand=True)
+        def save():
+            try:
+                self.store.save_skill(name,desc,t.get("1.0","end-1c")); win.destroy(); self.refresh_skills()
+            except ValueError as e: messagebox.showerror("Skill",str(e),parent=win)
+        ttk.Button(win,text="Save",command=save).pack()
+
+    def remove_skill(self):
+        i=self.skill_list.current()
+        if i>=0 and messagebox.askyesno("Remove skill","Delete this saved workflow?",parent=self.root):
+            self.store.delete_skill(self.skill_rows[i]["id"]); self.refresh_skills()
+
+    def new_reminder(self):
+        text=simpledialog.askstring("Reminder","What should I remind you about?",parent=self.root)
+        if not text: return
+        minutes=simpledialog.askinteger("Reminder","In how many minutes?",minvalue=1,maxvalue=525600,parent=self.root)
+        if minutes:
+            self.store.remind(text,time.time()+minutes*60); self.refresh_skills()
+
+    def start_focus(self):
+        minutes=simpledialog.askinteger("Focus","Session length in minutes",minvalue=5,maxvalue=240,initialvalue=25,parent=self.root)
+        if minutes:
+            task=simpledialog.askstring("Focus","What are you working on?",parent=self.root) or ""
+            self.focus.start(minutes,task); self.next_focus=0; self.status_var.set("Focus session active")
+
+    def guide(self):
+        if self.guidance.current():
+            if messagebox.askokcancel("Guidance",self.guidance.current()+"\n\nContinue to next step?",parent=self.root):
+                self.guidance.advance()
+            return
+        text=simpledialog.askstring("Guidance","Enter steps separated by |",parent=self.root)
+        if text:
+            self.guidance.start(text.replace("|","\n")); self.guide()
+
+    def desktop_dialog(self):
+        if messagebox.askokcancel("Desktop controls","Switch to a supported app within 3 seconds.",parent=self.root):
+            from .control import operate
+            def run():
+                try: self.events.put(("desktop_snapshot",operate()))
+                except Exception: self.events.put(("browser_error","Desktop inspection unavailable."))
+            self.root.after(3000,lambda:threading.Thread(target=run,daemon=True).start())
+
+    def desktop_result(self,identity,data):
+        from .control import operate
+        win=tk.Toplevel(self.root); win.title("Desktop controls")
+        items=[r for r in data.get("items",[]) if r["role"] in ("ControlType.Edit","ControlType.Button","ControlType.MenuItem")]
+        choice=ttk.Combobox(win,state="readonly",values=[r["role"]+" · "+r["name"] for r in items]); choice.pack(fill="x",padx=12,pady=12)
+        entry=tk.Text(win,width=50,height=5); entry.pack(fill="both",expand=True,padx=12)
+        def apply():
+            i=choice.current()
+            if i<0: return
+            item=items[i]; op="fill" if item["role"]=="ControlType.Edit" else "click"
+            if op=="click" and not messagebox.askyesno("Confirm","Invoke "+item["name"]+"? It may change data.",parent=win): return
+            value=entry.get("1.0","end-1c"); win.destroy()
+            def run():
+                try:
+                    _,r=operate(op,item["name"],item["role"],value,identity)
+                    self.events.put(("browser_error","Text verified." if r.get("verified") else "Inspect the result before repeating."))
+                except Exception: self.events.put(("browser_error","Action stopped or uncertain; inspect the app."))
+            self.root.after(3000,lambda:threading.Thread(target=run,daemon=True).start())
+        ttk.Button(win,text="Switch back and apply in 3 seconds",command=apply).pack(pady=8)
 
     def _settings(self):
         p=self.page_frame("Settings")

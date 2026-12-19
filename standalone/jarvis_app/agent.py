@@ -49,18 +49,22 @@ SCHEMAS={
  "list_files":schema("list_files","List relative text file paths in the selected task workspace.",{},[]),
  "read_file":schema("read_file","Read a supported text file within the selected workspace.",{"path":STR},["path"]),
  "search_files":schema("search_files","Find literal text in the selected workspace.",{"query":STR},["query"]),
+ "web_search":schema("web_search","Search public English Wikipedia. Sends the query to Wikipedia.",{"query":STR},["query"]),
+ "web_read":schema("web_read","Read the introduction of a Wikipedia page by ID.",{"pageid":STR},["pageid"]),
  "system_status":schema("system_status","Read current CPU, memory and power status without changing settings.",{},[]),
 }
 
 class AgentError(Exception): pass
 
 class ToolSession:
-    def __init__(self,folder=None, status=None):
+    def __init__(self,folder=None, status=None, web=None):
         self.workspace=Workspace(folder) if folder else None
         self.status=status
+        self.web=web
         self.names={"calculate"}
         if self.workspace: self.names.update(("list_files","read_file","search_files"))
         if status: self.names.add("system_status")
+        if web: self.names.update(("web_search","web_read"))
         self.cache={}
         self.calls=0
 
@@ -80,6 +84,8 @@ class ToolSession:
 
     def invoke(self,name,args):
         if name=="calculate": return calculate(args["expression"])
+        if name=="web_search": return self.web.search(args["query"])
+        if name=="web_read": return self.web.read(args["pageid"])
         if name=="system_status": return self.status()
         if name=="list_files": return self.workspace.list()
         if name=="read_file": return self.workspace.read(args["path"])

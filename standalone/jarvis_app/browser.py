@@ -45,6 +45,28 @@ while ($q.Count -gt 0 -and $nodes -lt 1800) {
   }
 }
 if ($q.Count -gt 0 -or $nodes -ge 1800) { throw 'Accessibility tree exceeds limit' }
+if ($req.op -eq 'read') {
+  $docs=@(); $walker2=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $queue2=[Collections.Generic.Queue[object]]::new(); $queue2.Enqueue($root); $seen=0
+  while ($queue2.Count -gt 0 -and $seen -lt 1800) {
+    $n=$queue2.Dequeue(); $seen++; $c=$n.Current
+    if ($c.IsPassword -or $c.IsOffscreen) { continue }
+    $role=$c.ControlType.ProgrammaticName
+    if ($role -eq 'ControlType.Edit' -or $role -eq 'ControlType.ComboBox') { continue }
+    if ($role -eq 'ControlType.Document') {
+      try {
+        $p=$n.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+        $docs+=@($p.DocumentRange.GetText(6000))
+      } catch {}
+      continue
+    }
+    $child=$walker2.GetFirstChild($n); $j=0
+    while ($null -ne $child -and $j -lt 80 -and $queue2.Count -lt 1800) {
+      $queue2.Enqueue($child); $j++; $child=$walker2.GetNextSibling($child)
+    }
+  }
+  @{documents=@($docs)} | ConvertTo-Json -Depth 3 -Compress; exit
+}
 if ($req.op -eq 'select') {
   $matches=@($tabs | Where-Object { $_.name -ceq $req.name })
   if ($matches.Count -ne 1) { throw 'Ambiguous or stale tab' }
@@ -79,7 +101,7 @@ foreach ($a in $addresses) {
 
 def request(info,op="inspect",name="",text=""):
     if info["process"].casefold() not in BROWSERS: raise PermissionError("Select a supported browser window.")
-    if op not in {"inspect","select","fill","click"} or len(name)>160 or len(text)>16000: raise ValueError("Invalid browser action.")
+    if op not in {"inspect","read","select","fill","click"} or len(name)>160 or len(text)>16000: raise ValueError("Invalid browser action.")
     env=dict(os.environ)
     data={"hwnd":int(info["hwnd"]),"pid":int(info["pid"]),"op":op,"name":name,"text":text}
     result=_powershell(SCRIPT,input=json.dumps(data),capture_output=True,encoding="utf-8",timeout=15,env=env)
@@ -93,6 +115,9 @@ def foreground_action(op,name="",text="",expected=None):
     if expected is not None and identity!=expected: raise PermissionError("Browser window changed; inspect it again.")
     result=request(info,op,name,text)
     if foreground_details()!=(state,title,info): raise PermissionError("Window changed; verify the outcome before retrying.")
+    if op=="read":
+        from .screen import safe_text
+        result={"documents":[safe_text(x) for x in (result.get("documents") or []) if isinstance(x,str)]}
     return identity,result
 
 class CompletionWatch:

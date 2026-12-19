@@ -1,4 +1,4 @@
-# JARVIS Standalone 1.3.0 — Desktop Parity Preview
+# JARVIS Standalone 1.4.0 — Daily Tools Preview
 
 Windows x64 desktop assistant. Independent native Python/Tk, SQLite,
 Windows speech, Windows UI Automation and loopback Ollama. No legacy
