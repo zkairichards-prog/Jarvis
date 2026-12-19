@@ -61,6 +61,15 @@ def operate(op="read",name="",role="",text="",expected=None,details=foreground_d
         raise ValueError("Invalid desktop action.")
     if op=="fill" and role!="ControlType.Edit": raise PermissionError("Only editable fields can be filled.")
     payload={"hwnd":info["hwnd"],"pid":info["pid"],"op":op,"name":name,"role":role,"text":text}
+    # Native WinForms/Win32 controls can lack a usable UIA value pattern.
+    # Prefer the native bounded fallback when it exposes editable controls.
+    if runner is _powershell:
+        from .native_control import controls
+        native=controls(info["hwnd"],info["pid"])
+        if native["items"] and (op=="read" or name.startswith("Text field ")):
+            data=native if op=="read" else controls(info["hwnd"],info["pid"],op,name,role,text)
+            if details()!=(state,title,info): raise PermissionError("Window changed; inspect outcome.")
+            return identity,data
     result=runner(SCRIPT,input=json.dumps(payload),capture_output=True,encoding="utf-8",timeout=15)
     if details()!=(state,title,info): raise PermissionError("Window changed; inspect outcome before retrying.")
     data=json.loads(result.stdout)
