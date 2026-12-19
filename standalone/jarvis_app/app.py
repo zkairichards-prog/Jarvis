@@ -253,8 +253,11 @@ class App:
         kind=event[0]
         if kind=="progress":
             if self.worker.active==event[1]:
-                self.store.progress(event[1],event[2]); self.status_var.set(event[2])
+                self.store.progress(event[1],event[2]); self.store.event(event[1],"progress",event[2]); self.status_var.set(event[2])
                 if self.page=="Tasks": self.refresh_tasks()
+        elif kind=="proposals":
+            if self.worker.active==event[1]:
+                self.root.after(250,lambda a=event[2],j=event[1]:self.review_proposals(a,j))
         elif kind=="chunk":
             if self.worker.active!=event[1]: return
             self.current_result+=event[2]; self.append(event[2])
@@ -354,6 +357,27 @@ class App:
         elif kind=="restore": self.restore()
         elif kind=="stop": self.stop()
         elif kind=="quit": self.quit()
+
+    def review_proposals(self,actions,job):
+        for key,p in actions.proposals.items():
+            win=tk.Toplevel(self.root); win.title("Review proposed file")
+            label(win,"Create new file: "+p["path"],size=14,weight="bold").pack(anchor="w",padx=12,pady=8)
+            t=textbox(win,False,12); t.pack(fill="both",expand=True,padx=12)
+            t.configure(state="normal"); t.insert("1.0",p["text"]); t.configure(state="disabled")
+            def approve(k=key,w=win,p=p):
+                if not messagebox.askyesno("Confirm file creation","Create this exact file in the selected project folder?",parent=w): return
+                try:
+                    self.store.intent(k,job,"Create "+p["path"])
+                    try:
+                        actions.apply(k,approved=True)
+                    except Exception:
+                        self.store.resolve(k,False); raise
+                    self.store.resolve(k,True)
+                    self.append("Created and verified "+p["path"]+".\n","system")
+                except Exception as e: messagebox.showerror("File action stopped",str(e),parent=w)
+                w.destroy()
+            button(win,"Approve creation",approve,True).pack(side="left",padx=12,pady=10)
+            button(win,"Dismiss",win.destroy).pack(side="right",padx=12,pady=10)
 
     def run_next(self):
         if self.closed or self.worker.active: return
@@ -590,7 +614,7 @@ class App:
         if not name: return
         try:
             workspace=Workspace(name)
-            if not messagebox.askyesno("Task scope","Allow this request to read/search supported text files in this folder?\n\n"+str(workspace.root)+"\n\nNo writes, commands, networking or access outside this folder.",parent=self.root): return
+            if not messagebox.askyesno("Task scope","Allow this request to read/search supported text files in this folder?\n\n"+str(workspace.root)+"\n\nJARVIS may propose new text files for your review. No commands or access outside this folder.",parent=self.root): return
             self.clear_attachment()
             self.pending_workspace=str(workspace.root)
             self.agent_mode.set(True)
@@ -709,7 +733,9 @@ class App:
         if not chosen: value="Select a task to inspect its progress and output."
         else:
             r=self.store.job(chosen[0])
+            trail=self.store.events(r["id"])
             value=r["goal"]+"\n\n"+(r["result"] or r["checkpoint"] or "Waiting to run.")
+            if trail: value+="\n\nActivity log\n"+"\n".join(x["kind"]+" · "+x["detail"] for x in trail)
         if self.task_output.get("1.0","end-1c")!=value:
             self.task_output.configure(state="normal"); self.task_output.delete("1.0","end"); self.task_output.insert("1.0",value); self.task_output.configure(state="disabled")
 

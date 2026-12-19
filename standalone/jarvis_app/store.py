@@ -23,6 +23,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS ledger(id TEXT PRIMARY KEY,job TEXT NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,goal TEXT NOT NULL,interval INTEGER NOT NULL,
           next REAL NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS job_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,job TEXT NOT NULL,kind TEXT NOT NULL,detail TEXT NOT NULL,at REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS job_events_job ON job_events(job,seq);
         CREATE TABLE IF NOT EXISTS conversation(seq INTEGER PRIMARY KEY AUTOINCREMENT,role TEXT NOT NULL,text TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS skills(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,steps TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS reminders(id TEXT PRIMARY KEY,text TEXT NOT NULL,due REAL NOT NULL,state TEXT NOT NULL);
@@ -71,6 +73,14 @@ class Store:
 
     def export_memory(self):
         return [dict(r) for r in self.db.execute("SELECT id,text,scope,created FROM memory ORDER BY created")]
+
+    def event(self,job,kind,detail):
+        with self.db:
+            self.db.execute("INSERT INTO job_events(job,kind,detail,at) VALUES (?,?,?,?)",
+                            (job,kind[:40],detail[:500],time.time()))
+
+    def events(self,job):
+        return [dict(r) for r in self.db.execute("SELECT * FROM job_events WHERE job=? ORDER BY seq LIMIT 200",(job,))]
 
     def conversation(self,limit=12):
         rows=self.db.execute("SELECT role,text FROM conversation ORDER BY seq DESC LIMIT ?",(limit,)).fetchall()
