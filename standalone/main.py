@@ -23,6 +23,12 @@ def ui_smoke(path):
     from jarvis_app.app import App
     from jarvis_app.store import Store
     class Fixture:
+        def capabilities(self): return ["completion","tools"]
+        def tool_turn(self,messages,tools,cancel):
+            if messages[-1]["role"]=="tool":
+                assert '"data": 42' in messages[-1]["content"]
+                return {"content":"Tool fixture result: 42."}
+            return {"tool_calls":[{"function":{"name":"calculate","arguments":{"expression":"6*7"}}}]}
         def stream(self,messages,cancel,image=None):
             yield "Fixture "
             yield "reply."
@@ -73,8 +79,21 @@ def ui_smoke(path):
         app.show("Tasks"); root.update(); assert len(app.tasks.get_children())==3
         assert all(j["state"]=="completed" for j in app.store.jobs())
         app.show("Command"); root.update()
+        app.agent_mode.set(True)
+        app.input.insert("1.0","Calculate six times seven using tools")
+        app.submit()
+        deadline=time.monotonic()+8
+        while app.worker.active and time.monotonic()<deadline:
+            root.update()
+            try: app.handle_event(app.events.get_nowait())
+            except __import__("queue").Empty: pass
+            time.sleep(.02)
+        assert not app.worker.active
+        assert "Tool fixture result: 42." in app.log.get("1.0","end")
+        assert app.store.jobs()[0]["state"]=="completed"
+        assert len(app.store.jobs())==4
         report={"window":root.title(),"size":[root.winfo_width(),root.winfo_height()],
-                "pages":list(app.pages),"fixtures":True,"privacy":True,"queue":True}
+                "pages":list(app.pages),"fixtures":True,"privacy":True,"queue":True,"tools":True}
         try:
             from PIL import ImageGrab
             x,y=root.winfo_rootx(),root.winfo_rooty()

@@ -54,6 +54,19 @@ class Ollama:
         caps = info.get("capabilities", [])
         return caps if isinstance(caps, list) else []
 
+    def tool_turn(self, messages, tools, cancel):
+        """One non-streamed tool decision. Final ordinary chat remains streamed."""
+        if cancel.is_set(): return {}
+        payload={"model":self.model,"messages":messages,"tools":tools,"stream":False,
+                 "options":{"num_ctx":8192,"num_predict":768},"keep_alive":"2m"}
+        if self.fast_answers: payload["think"]=False
+        obj=self.json_response("chat",payload,timeout=90)
+        if obj.get("error") or not isinstance(obj.get("message"),dict):
+            raise ModelError("Invalid tool response from Ollama.")
+        message=obj["message"]
+        if not isinstance(message.get("content",""),str): raise ModelError("Invalid model content.")
+        return message
+
     def stream(self, messages, cancel, image=None):
         if cancel.is_set():
             return

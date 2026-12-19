@@ -12,6 +12,7 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(self.root / "jarvis.sqlite3", timeout=5)
         self.db.row_factory = sqlite3.Row
+        self._memory_cache={}
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=FULL")
         self.db.executescript("""
@@ -22,6 +23,7 @@ class Store:
         CREATE TABLE IF NOT EXISTS ledger(id TEXT PRIMARY KEY,job TEXT NOT NULL,state TEXT NOT NULL,detail TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS routines(id TEXT PRIMARY KEY,goal TEXT NOT NULL,interval INTEGER NOT NULL,
           next REAL NOT NULL,enabled INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS dependencies(child TEXT PRIMARY KEY,parent TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS occurrences(id TEXT PRIMARY KEY,routine TEXT NOT NULL,job TEXT NOT NULL,scheduled REAL NOT NULL);
         """)
         with self.db:
@@ -42,16 +44,20 @@ class Store:
         ident = uuid.uuid4().hex
         with self.db:
             self.db.execute("INSERT INTO memory VALUES (?,?,?,?)",(ident,text.strip(),scope,time.time()))
+        self._memory_cache.clear()
         return ident
 
     def memories(self, query="", scope="general", limit=12):
         words = set(re.findall(r"\w+",query.casefold()))
-        rows = self.db.execute("SELECT * FROM memory WHERE scope=? ORDER BY created DESC LIMIT 5000",(scope,)).fetchall()
-        ranked = [(len(words & set(re.findall(r"\w+",r["text"].casefold()))),dict(r)) for r in rows]
-        return [r for score,r in sorted(ranked,key=lambda x:x[0],reverse=True) if score or not words][:limit]
+        if scope not in self._memory_cache:
+            rows = self.db.execute("SELECT * FROM memory WHERE scope=? ORDER BY created DESC LIMIT 5000",(scope,)).fetchall()
+            self._memory_cache[scope]=[(set(re.findall(r"\w+",r["text"].casefold())),dict(r)) for r in rows]
+        ranked = [(len(words & tokens),row) for tokens,row in self._memory_cache[scope]]
+        return [dict(r) for score,r in sorted(ranked,key=lambda x:x[0],reverse=True) if score or not words][:limit]
 
     def forget(self, ident):
         with self.db: self.db.execute("DELETE FROM memory WHERE id=?",(ident,))
+        self._memory_cache.clear()
 
     def enqueue(self, goal):
         if not goal.strip() or len(goal)>4000: raise ValueError("Enter a task of 1–4000 characters.")
@@ -68,6 +74,30 @@ class Store:
         if not row: raise ValueError("Job not found.")
         return dict(row)
 
+    def followup(self,parent,goal):
+        self.job(parent)
+        if not goal.strip() or len(goal)>4000: raise ValueError("Enter a follow-up task of 1–4000 characters.")
+        ident=uuid.uuid4().hex
+        with self.db:
+            self.db.execute("INSERT INTO jobs(id,goal,state,checkpoint,updated) VALUES (?,?,'waiting','Waiting for parent task',?)",(ident,goal,time.time()))
+            self.db.execute("INSERT INTO dependencies VALUES (?,?)",(ident,parent))
+        return ident
+
+    def release_followups(self):
+        """Release one-shot draft successors only on recorded successful completion.
+        Failed/cancelled parents never silently trigger successors."""
+        with self.db:
+            self.db.execute("UPDATE jobs SET state='paused',checkpoint='Parent failed or cancelled; review required',updated=? WHERE state='waiting' AND id IN (SELECT d.child FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE p.state IN ('failed','cancelled'))",(time.time(),))
+            self.db.execute("UPDATE jobs SET state='queued',checkpoint='Parent completed; ready for draft',updated=? WHERE state='waiting' AND id IN (SELECT d.child FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE p.state='completed')",(time.time(),))
+
+    def can_resume(self,ident):
+        row=self.db.execute("SELECT p.state FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.child=?",(ident,)).fetchone()
+        return row is None or row[0]=="completed"
+
+    def parent_result(self,ident):
+        row=self.db.execute("SELECT p.result FROM dependencies d JOIN jobs p ON p.id=d.parent WHERE d.child=? AND p.state='completed'",(ident,)).fetchone()
+        return row[0][:4000] if row else ""
+
     def queued(self):
         row=self.db.execute("SELECT id FROM jobs WHERE state='queued' ORDER BY updated LIMIT 1").fetchone()
         return row[0] if row else None
@@ -80,6 +110,10 @@ class Store:
             cur=self.db.execute("UPDATE jobs SET state=?,checkpoint=?,result=?,updated=? WHERE id=? AND state=?",
                                 (state,checkpoint,result,time.time(),ident,expected))
         return cur.rowcount == 1
+
+    def progress(self,ident,text):
+        with self.db:
+            self.db.execute("UPDATE jobs SET checkpoint=?,updated=? WHERE id=? AND state='running'",(text[:120],time.time(),ident))
 
     def checkpoint(self, ident, result):
         with self.db:

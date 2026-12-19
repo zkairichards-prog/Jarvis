@@ -21,13 +21,13 @@ def classify_window(title, process, exclusions=()):
         return "private",None
     return "ok",title
 
-def foreground_context(exclusions=()):
-    if os.name != "nt": return "private",None
+def foreground_details(exclusions=()):
+    if os.name != "nt": return "private",None,None
     from ctypes import wintypes
     user=ctypes.windll.user32
     user.GetForegroundWindow.restype=wintypes.HWND
     hwnd=user.GetForegroundWindow()
-    if not hwnd: return "private",None
+    if not hwnd: return "private",None,None
     user.GetWindowTextLengthW.argtypes=[wintypes.HWND]
     user.GetWindowTextW.argtypes=[wintypes.HWND,wintypes.LPWSTR,ctypes.c_int]
     n=min(user.GetWindowTextLengthW(hwnd),512)
@@ -42,13 +42,18 @@ def foreground_context(exclusions=()):
     kernel.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
     kernel.CloseHandle.argtypes=[wintypes.HANDLE]
     handle=kernel.OpenProcess(0x1000,False,pid)
-    if not handle: return "private",None
+    if not handle: return "private",None,None
     try:
         name=ctypes.create_unicode_buffer(32768); size=wintypes.DWORD(len(name))
-        if not kernel.QueryFullProcessImageNameW(handle,0,name,ctypes.byref(size)): return "private",None
-        if user.GetForegroundWindow()!=hwnd: return "private",None
-        return classify_window(buf.value,Path(name.value).name,exclusions)
+        if not kernel.QueryFullProcessImageNameW(handle,0,name,ctypes.byref(size)): return "private",None,None
+        if user.GetForegroundWindow()!=hwnd: return "private",None,None
+        state,title=classify_window(buf.value,Path(name.value).name,exclusions)
+        return state,title,{"hwnd":hwnd,"pid":pid.value,"process":Path(name.value).name} if state=="ok" else None
     finally: kernel.CloseHandle(handle)
+
+def foreground_context(exclusions=()):
+    state,title,_=foreground_details(exclusions)
+    return state,title
 
 def active_window(exclusions=()):
     return foreground_context(exclusions)[1]

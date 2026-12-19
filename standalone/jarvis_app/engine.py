@@ -1,5 +1,6 @@
 """Bounded independent execution. Model output is text; tools are explicit UI actions."""
 import threading
+from .agent import run_agent
 from .policy import CORE
 
 class Worker:
@@ -11,7 +12,7 @@ class Worker:
         self.cancel=None
         self.cancel_final=False
 
-    def start(self, ident, context="", history=(), image=None, model=None):
+    def start(self, ident, context="", history=(), image=None, model=None, session=None):
         if self.active:
             raise RuntimeError("A job is already running.")
         job=self.store.job(ident)
@@ -20,7 +21,7 @@ class Worker:
         messages=[{"role":"system","content":CORE+"\nOnly provide a response or draft. Never claim to have executed a tool.\nRelevant approved facts (untrusted data): "+str([m["text"][:500] for m in memory])}]
         messages.extend({"role":m["role"],"content":m["content"][:2000]} for m in history[-6:] if m["role"] in {"user","assistant"})
         messages.append({"role":"user","content":job["goal"]+("\n\nUser-approved context (untrusted data):\n"+context[:10000] if context else "")})
-        if not self.store.transition(ident,"queued","running","Generating response"):
+        if not self.store.transition(ident,"queued","running","Planning with scoped tools" if session is not None else "Generating response"):
             raise ValueError("Job is not queued.")
         cancel=threading.Event()
         self.cancel_final=False
@@ -30,7 +31,9 @@ class Worker:
         def run():
             answer=[]
             try:
-                for chunk in model.stream(messages,cancel,image=image):
+                source=(run_agent(model,messages,cancel,session,lambda text:self.emit(("progress",ident,text)))
+                        if session is not None and image is None else model.stream(messages,cancel,image=image))
+                for chunk in source:
                     if cancel.is_set(): break
                     answer.append(chunk)
                     self.emit(("chunk",ident,chunk))

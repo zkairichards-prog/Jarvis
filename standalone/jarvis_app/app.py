@@ -10,7 +10,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from . import __version__
 from .appearance import BG,SIDE,PANEL,FIELD,BORDER,TEXT,MUTED,CYAN,GREEN,WARN,RED,FONT,style,frame,label,button,textbox,CoreDisplay
 from .commands import parse_command,list_workspace
-from .desktop import foreground_context,speak,listen,launch_app,APPS
+from .desktop import speak,listen,launch_app,APPS
 from .engine import Worker
 from .lifecycle import data_root,startup_enabled,set_startup,window_geometry
 from .hotkeys import Hotkeys
@@ -18,6 +18,10 @@ from .model import Ollama
 from .store import Store
 from .tray import Tray
 from .tools import read_text,write_new
+from .agent import ToolSession
+from .workspace import Workspace
+from .screen import capture_context
+from .resources import power_status,budget,status
 
 class App:
     def __init__(self, root, store=None, tray_enabled=True, model_factory=None, auto_tick=True):
@@ -30,6 +34,11 @@ class App:
         self.events=queue.Queue(); self.closed=False
         self.worker=Worker(self.store,self.events.put,model_factory or (lambda:Ollama(self.store.get("model","qwen3:4b"),fast_answers=self.store.get("fast_answers",False))))
         self.model_factory=model_factory
+        self.agent_mode=tk.BooleanVar(value=False)
+        self.semantic=tk.BooleanVar(value=bool(self.store.get("semantic_screen",False)))
+        self.battery_guard=tk.BooleanVar(value=bool(self.store.get("battery_guard",True)))
+        self.screen_interval=tk.StringVar(value=str(self.store.get("screen_interval",3)))
+        self.power=power_status(); self.last_power=0; self.last_semantic=0; self.next_screen=0
         self.monitor=tk.BooleanVar(value=bool(self.store.get("screen",False)))
         self.voice=tk.BooleanVar(value=bool(self.store.get("voice",False)))
         self.background=tk.BooleanVar(value=bool(self.store.get("background",True)))
@@ -37,10 +46,10 @@ class App:
         self.motion=tk.BooleanVar(value=bool(self.store.get("motion",True)))
         self.fast=tk.BooleanVar(value=bool(self.store.get("fast_answers",False)))
         self.screen=None; self.screen_generation=0; self.screen_at=0; self.screen_refreshing=False
-        self.history=[]; self.manual_queue=[]; self.current_result=""; self.last_checkpoint=0
+        self.history=[]; self.manual_queue=[]; self.task_scopes={}; self.current_scoped=False; self.current_result=""; self.last_checkpoint=0
         self.current_chat=None; self.dictating=False; self.speaking=False
         self.model_status="Ollama · checking"; self.probing=False; self.model_generation=0
-        self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None
+        self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None; self.pending_workspace=None
         self.page=""; self.pages={}; self.nav_buttons={}; self.tray=Tray(self.events.put); self.hotkeys=Hotkeys(self.events.put)
         self.hotkey_status=tk.StringVar(value="Global shortcuts unavailable")
         self.last_error=None; self.focus_active=False
@@ -119,12 +128,12 @@ class App:
         copy=frame(hero,PANEL); copy.pack(side="left",fill="both",expand=True,padx=(5,15),pady=10)
         label(copy,"YOUR DESKTOP ASSISTANT",PANEL,CYAN,9,"bold").pack(anchor="w")
         label(copy,"Ready when you are.",PANEL,TEXT,21,"bold").pack(anchor="w",pady=(7,4))
-        label(copy,"Ask a question, delegate a draft, or use a local tool.",PANEL,MUTED,10,wraplength=510,justify="left").pack(anchor="w")
+        label(copy,"Ask a question, delegate a task, or inspect a project.",PANEL,MUTED,10,wraplength=510,justify="left").pack(anchor="w")
         actions=frame(copy,PANEL); actions.pack(anchor="w",pady=(12,0))
         button(actions,"Open an app",self.open_app).pack(side="left")
         button(actions,"Read a file",self.attach_file).pack(side="left",padx=6)
         button(actions,"Attach image",self.attach_image).pack(side="left")
-        button(actions,"Folder list",self.attach_folder).pack(side="left",padx=6)
+        button(actions,"Project folder",self.attach_folder).pack(side="left",padx=6)
         chat=frame(p,FIELD,highlightbackground=BORDER,highlightthickness=1)
         chat.grid(row=1,column=0,sticky="nsew"); chat.grid_columnconfigure(0,weight=1); chat.grid_rowconfigure(0,weight=1)
         self.log=textbox(chat,False,6,highlightthickness=0)
@@ -144,10 +153,10 @@ class App:
         self.input.bind("<Return>",self.on_enter)
         bar=frame(compose); bar.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(8,0))
         button(bar,"Talk",self.talk).pack(side="left")
-        button(bar,"Use screen title",self.attach_screen).pack(side="left",padx=6)
+        button(bar,"Use screen",self.attach_screen).pack(side="left",padx=6)
         button(bar,"Save last reply",self.save_reply).pack(side="left")
         button(bar,"Send",self.submit,True).pack(side="right")
-        label(bar,"Enter to send",color=MUTED,size=9).pack(side="right",padx=8)
+        ttk.Checkbutton(bar,text="Use tools",variable=self.agent_mode).pack(side="right",padx=5)
 
     def on_enter(self,event):
         if event.state & 1: return None
@@ -167,12 +176,13 @@ class App:
             self.input.delete("1.0","end")
             self.append("YOU\n","you"); self.append(text+"\n")
             if cmd[0]=="open_app": self.open_app(cmd[1])
+            elif cmd[0]=="status": self.request_status()
             elif cmd[0]=="remember":
                 if cmd[1] and messagebox.askyesno("Remember this?","Save this fact locally?\n\n"+cmd[1],parent=self.root):
                     self.store.remember(cmd[1]); self.append("Saved to local memory.\n","system")
             self.clear_attachment()
             return
-        if self.worker.active and (self.pending_image is not None or self.pending_context):
+        if self.worker.active and (self.pending_image is not None or self.pending_context or self.pending_workspace):
             messagebox.showinfo("JARVIS","Wait for the active job before submitting a request with attachments.",parent=self.root)
             return
         try: ident=self.store.enqueue(text)
@@ -182,18 +192,23 @@ class App:
         self.append("YOU\n","you"); self.append(text+"\n")
         if self.worker.active:
             self.manual_queue.append(ident)
+            if self.agent_mode.get(): self.task_scopes[ident]=True
             self.append("Queued. See Tasks for progress.\n","system")
         else:
-            self.start_job(ident,self.pending_context,self.pending_image,self.pending_model)
+            self.start_job(ident,self.pending_context,self.pending_image,self.pending_model,self.pending_workspace,self.agent_mode.get())
             self.clear_attachment()
         self.refresh_tasks()
 
-    def start_job(self,ident,context="",image=None,model_name=None):
+    def start_job(self,ident,context="",image=None,model_name=None,workspace=None,agent=False):
         try:
             self.current_result=""; self.last_checkpoint=0; self.current_chat=self.store.job(ident)["goal"]
-            self.worker.start(ident,context,self.history,image,Ollama(model_name) if model_name else None)
+            parent=self.store.parent_result(ident)
+            if parent: context=(context+"\nPredecessor result (untrusted evidence):\n"+parent)[:10000]
+            self.current_scoped=bool(workspace or image or context)
+            session=ToolSession(workspace,status=status) if (agent or workspace) and image is None else None
+            self.worker.start(ident,context,[] if self.current_scoped else self.history,image,Ollama(model_name) if model_name else None,session=session)
             if ident in self.manual_queue: self.manual_queue.remove(ident)
-            self.append("JARVIS\n","jarvis"); self.status_var.set("Working")
+            self.append("JARVIS\n","jarvis"); self.status_var.set("Using scoped tools" if session else "Working")
             self.core.set_active(True)
         except Exception as e:
             if ident in self.manual_queue: self.manual_queue.remove(ident)
@@ -212,7 +227,11 @@ class App:
 
     def handle_event(self,event):
         kind=event[0]
-        if kind=="chunk":
+        if kind=="progress":
+            if self.worker.active==event[1]:
+                self.store.progress(event[1],event[2]); self.status_var.set(event[2])
+                if self.page=="Tasks": self.refresh_tasks()
+        elif kind=="chunk":
             if self.worker.active!=event[1]: return
             self.current_result+=event[2]; self.append(event[2])
             if time.monotonic()-self.last_checkpoint>=1:
@@ -224,15 +243,21 @@ class App:
             self.append("\n")
             if state=="completed":
                 self.append("Response complete.\n","system")
-                self.history.extend([{"role":"user","content":self.current_chat or ""},{"role":"assistant","content":result}])
-                self.history=self.history[-6:]
-                if self.voice.get(): self.speak_result(result)
+                if not self.current_scoped:
+                    self.history.extend([{"role":"user","content":self.current_chat or ""},{"role":"assistant","content":result}])
+                    self.history=self.history[-6:]
+                if self.voice.get() and not self.current_scoped: self.speak_result(result)
             elif state=="paused": self.append("Job paused. Resume it from Tasks.\n","system")
             elif state=="cancelled": self.append("Job cancelled.\n","system")
             else: self.append("Could not finish: "+result+"\n","system")
             self.current_chat=None; self.core.set_active(False); self.status_var.set("Idle")
             self.refresh_tasks()
             if self.manual_queue: self.root.after_idle(self.run_next)
+        elif kind=="host_status":
+            if not event[1]: self.append("PC status unavailable.\n","system")
+            else:
+                val=event[1]
+                self.append(f"CPU usage: {val.get('cpu_load_percent','Unavailable')}% · Logical processors: {val.get('logical_processors')}\nMemory: {val.get('memory_available_mb','Unavailable')} MB available / {val.get('memory_total_mb','Unavailable')} MB total\n","system")
         elif kind=="dictation":
             self.dictating=False
             if event[1]:
@@ -252,10 +277,13 @@ class App:
             self.screen_refreshing=False
             if self.monitor.get() and event[2]==self.screen_generation:
                 state,value=event[1]
-                if state=="ok": self.screen=value; self.screen_at=time.monotonic()
+                if state=="ok":
+                    if self.screen and self.screen.split("\nVisible controls:",1)[0]!=value.split("\nVisible controls:",1)[0] and self.pending_context.startswith("Recent screen context: "): self.clear_attachment()
+                    if not (self.screen and "\nVisible controls:" in self.screen and self.screen.split("\nVisible controls:",1)[0]==value and time.monotonic()-self.screen_at<12):
+                        self.screen=value; self.screen_at=time.monotonic()
                 elif state!="self" or time.monotonic()-self.screen_at>12:
                     self.screen=None
-                    if self.pending_context.startswith("Recent active window title: "): self.clear_attachment()
+                    if self.pending_context.startswith("Recent screen context: "): self.clear_attachment()
         elif kind=="hotkeys": self.hotkey_status.set("Ctrl+Alt+J opens JARVIS · Ctrl+Alt+X stops a job" if event[1] else "One or more global shortcuts are already in use.")
         elif kind=="restore": self.restore()
         elif kind=="stop": self.stop()
@@ -264,29 +292,40 @@ class App:
     def run_next(self):
         if self.closed or self.worker.active: return
         self.manual_queue=[j for j in self.manual_queue if self.store.job(j)["state"]=="queued"]
-        ident=self.manual_queue[0] if self.manual_queue else (self.store.queued() if self.autorun.get() else None)
-        if ident: self.start_job(ident)
+        self.task_scopes={j:v for j,v in self.task_scopes.items() if j in self.manual_queue}
+        ident=self.manual_queue[0] if self.manual_queue else (self.store.queued() if self.autorun.get() and (not self.battery_guard.get() or budget(self.power)["auto"]) else None)
+        if ident: self.start_job(ident,agent=self.task_scopes.pop(ident,False))
 
     def tick(self):
         if self.closed: return
+        now=time.monotonic()
+        if now-self.last_power>=15:
+            self.power=power_status(); self.last_power=now
         self.store.due()
+        self.store.release_followups()
         self.run_next()
         self.core.motion=self.motion.get()
-        if self.monitor.get() and not self.screen_refreshing:
+        if self.monitor.get() and not self.screen_refreshing and now>=self.next_screen:
             self.screen_refreshing=True
             exclusions=self.store.get("exclusions",[]); generation=self.screen_generation
+            interval=1 if self.screen_interval.get()=="1" else 3
+            self.next_screen=now+interval
+            semantic=self.semantic.get() and not self.worker.active and now-self.last_semantic>=budget(self.power)["semantic_seconds"]
+            if semantic: self.last_semantic=now
             def sample():
-                try: value=foreground_context(exclusions)
+                try: value=capture_context(exclusions,semantic)
                 except Exception: value=("private",None)
                 self.events.put(("screen",value,generation))
             threading.Thread(target=sample,daemon=True).start()
         elif not self.monitor.get():
             self.screen=None
-        self.screen_var.set(("Screen context on · quiet" if self.monitor.get() else "Screen context off")+
-                            ("   |   Background queue enabled" if self.autorun.get() else ""))
+        suffix=""
+        if self.autorun.get():
+            suffix=" · Queue on" if (not self.battery_guard.get() or budget(self.power)["auto"]) else " · Auto queue deferred (power)"
+        self.screen_var.set(("Screen on · quiet" if self.monitor.get() else "Screen off")+suffix)
         if self.page=="Tasks": self.refresh_tasks()
         if self.page=="Routines": self.refresh_routines()
-        self.root.after(3000,self.tick)
+        self.root.after(1000,self.tick)
 
     def stop(self):
         if self.worker.active:
@@ -334,15 +373,15 @@ class App:
         threading.Thread(target=run,daemon=True).start()
 
     def clear_attachment(self):
-        self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None
+        self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None; self.pending_workspace=None
         self.attachment.set("No attached context")
 
     def attach_screen(self):
         if not self.monitor.get() or not self.screen or time.monotonic()-self.screen_at>12:
             messagebox.showinfo("Screen context","Enable quiet screen context in Settings, then switch to an allowed app for a few seconds.",parent=self.root); return
         self.clear_attachment()
-        self.pending_context="Recent active window title: "+self.screen
-        self.attachment.set("Attached recent window title · response may include it")
+        self.pending_context="Recent screen context: "+self.screen
+        self.attachment.set("Attached recent screen context · reply saved locally")
 
     def attach_file(self):
         filename=filedialog.askopenfilename(parent=self.root,title="Choose a text file",filetypes=[("Text files","*.txt *.md *.csv *.json *.log"),("All files","*.*")])
@@ -354,13 +393,15 @@ class App:
         except Exception as e: messagebox.showerror("Cannot read file",str(e),parent=self.root)
 
     def attach_folder(self):
-        name=filedialog.askdirectory(parent=self.root,title="Choose a folder to list (no recursive access)")
+        name=filedialog.askdirectory(parent=self.root,title="Choose a dedicated project folder")
         if not name: return
         try:
-            entries=list_workspace(name)
+            workspace=Workspace(name)
+            if not messagebox.askyesno("Task scope","Allow this request to read/search supported text files in this folder?\n\n"+str(workspace.root)+"\n\nNo writes, commands, networking or access outside this folder.",parent=self.root): return
             self.clear_attachment()
-            self.pending_context="User-selected folder listing (up to 100 entries):\n"+"\n".join(f"{kind}: {entry}" for kind,entry in entries)
-            self.attachment.set("Attached folder listing · "+str(len(entries))+" entries")
+            self.pending_workspace=str(workspace.root)
+            self.agent_mode.set(True)
+            self.attachment.set("Read-only project scope: "+workspace.root.name+" · one request")
         except Exception as e: messagebox.showerror("Folder unavailable",str(e),parent=self.root)
 
     def attach_image(self):
@@ -381,14 +422,23 @@ class App:
         except Exception as e: messagebox.showerror("Image unavailable",str(e),parent=self.root)
 
     def save_reply(self):
-        if not self.current_result.strip(): return
+        if not self.current_result.strip() or self.worker.active: return
+        self.save_text(self.current_result)
+
+    def save_text(self,text):
         name=filedialog.asksaveasfilename(parent=self.root,title="Save reply as a new file",defaultextension=".txt",filetypes=[("Text","*.txt")])
         if not name: return
         if not messagebox.askyesno("Save reply","Create this new file?\n"+name,parent=self.root): return
         try:
-            p=Path(name); write_new(p.parent,p.name,self.current_result,approved=True)
+            p=Path(name); write_new(p.parent,p.name,text,approved=True)
             self.append("Saved the verified text file.\n","system")
         except Exception as e: messagebox.showerror("Save failed",str(e),parent=self.root)
+
+    def request_status(self):
+        def run():
+            try: self.events.put(("host_status",status()))
+            except Exception: self.events.put(("host_status",None))
+        threading.Thread(target=run,daemon=True).start()
 
     def open_app(self,name=None):
         if name is None:
@@ -426,18 +476,20 @@ class App:
     def _tasks(self):
         p=self.page_frame("Tasks")
         label(p,"Persistent queue",size=17,weight="bold").pack(anchor="w")
-        label(p,"Drafts run independently of the window. Interrupted tasks pause for review.",color=MUTED,wraplength=600,justify="left").pack(anchor="w",pady=(4,12))
+        label(p,"Tasks run in the background. Interrupted tasks pause for review.",color=MUTED,wraplength=600,justify="left").pack(anchor="w",pady=(4,12))
         bar=frame(p); bar.pack(fill="x")
         button(bar,"New task",self.add_task,True).pack(side="left")
         button(bar,"Run / resume",self.resume_task).pack(side="left",padx=5)
         button(bar,"Pause",self.pause_task).pack(side="left")
         button(bar,"Cancel",self.cancel_task).pack(side="left",padx=5)
+        button(bar,"Follow-up",self.add_followup).pack(side="left")
+        button(bar,"Export",self.export_task).pack(side="right")
         self.tasks=self._table(p,("state","goal","progress"),(100,330,180),("Status","Task","Checkpoint"))
         self.tasks.bind("<<TreeviewSelect>>",lambda _:self.task_details())
         label(p,"Selected task",size=11,weight="bold").pack(anchor="w",pady=(10,5))
         self.task_output=textbox(p,False,5)
         self.task_output.pack(fill="x")
-        label(p,"Resume starts a fresh draft; interrupted model output is retained for review, not replayed as an action.",color=MUTED,size=9,wraplength=590,justify="left").pack(anchor="w",pady=8)
+        label(p,"Resume starts a fresh answer. Project scopes are not retained; select the folder again for a new scoped task.",color=MUTED,size=9,wraplength=590,justify="left").pack(anchor="w",pady=8)
 
     def refresh_tasks(self):
         rows=self.store.jobs()
@@ -462,10 +514,26 @@ class App:
             self.refresh_tasks()
         except ValueError as e: messagebox.showerror("Invalid task",str(e),parent=self.root)
 
+    def export_task(self):
+        if not self.tasks.selection(): return
+        row=self.store.job(self.tasks.selection()[0])
+        if row["state"]!="completed" or not row["result"]:
+            messagebox.showinfo("Export","Select a completed task with a result.",parent=self.root); return
+        self.save_text(row["result"])
+
+    def add_followup(self):
+        if not self.tasks.selection(): return
+        goal=simpledialog.askstring("Follow-up draft","What should JARVIS draft after this task completes successfully? No external sends.",parent=self.root)
+        if goal:
+            try: self.store.followup(self.tasks.selection()[0],goal); self.store.release_followups(); self.refresh_tasks()
+            except ValueError as e: messagebox.showerror("Follow-up unavailable",str(e),parent=self.root)
+
     def resume_task(self):
         if not self.tasks.selection(): return
         ident=self.tasks.selection()[0]; r=self.store.job(ident)
         if r["state"]=="paused":
+            if not self.store.can_resume(ident):
+                messagebox.showinfo("Task","Its prerequisite has not completed. Create a new standalone task if needed.",parent=self.root); return
             if not messagebox.askyesno("Resume draft","Generate a fresh answer for this task? Its previous partial draft will be replaced.",parent=self.root): return
             self.store.transition(ident,"paused","queued","Resumed by user")
         elif r["state"]!="queued":
@@ -600,8 +668,14 @@ class App:
         label(c,"Use Talk in Command center for push-to-talk. Speech needs a Windows speech language and microphone.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(5,12))
         ttk.Separator(c).pack(fill="x",pady=5)
         label(c,"Quiet screen context",size=16,weight="bold").pack(anchor="w",pady=8)
-        ttk.Checkbutton(c,text="Opt in to active-window title awareness (every 3 seconds)",variable=self.monitor,command=self.toggle_monitor).pack(anchor="w")
-        label(c,"No recording, screenshots, routine speech, or activity messages. Attach a recent title manually to use it in chat; replies are saved locally. Sensitive title and app matches are excluded.",color=MUTED,wraplength=585,justify="left").pack(anchor="w",pady=5)
+        ttk.Checkbutton(c,text="Opt in to quiet active-window awareness",variable=self.monitor,command=self.toggle_monitor).pack(anchor="w")
+        row=frame(c); row.pack(fill="x")
+        label(row,"Title sampling interval (seconds)").pack(side="left")
+        ttk.Combobox(row,values=("1","3"),textvariable=self.screen_interval,state="readonly",width=4).pack(side="left",padx=8)
+        self.screen_interval.trace_add("write",lambda *_:self.store.set("screen_interval",int(self.screen_interval.get())))
+        ttk.Checkbutton(c,text="Read accessible labels in supported local apps",variable=self.semantic,command=self.toggle_semantic).pack(anchor="w")
+        ttk.Checkbutton(c,text="Defer scheduled AI work when on battery or power is unknown",variable=self.battery_guard,command=lambda:self.store.set("battery_guard",self.battery_guard.get())).pack(anchor="w")
+        label(c,"No recording, screenshots, routine speech or change notifications. Optional accessible labels are limited to Calculator, Notepad and Paint; editable content is excluded. Attach recent context manually; replies are saved locally.",color=MUTED,wraplength=585,justify="left").pack(anchor="w",pady=5)
         label(c,"Additional app names or title words to exclude (comma-separated)",color=MUTED,wraplength=580,justify="left").pack(anchor="w")
         row=frame(c); row.pack(fill="x",pady=(4,8))
         self.exclusions=tk.StringVar(value=", ".join(self.store.get("exclusions",[])))
@@ -629,15 +703,20 @@ class App:
             self.startup.set(startup_enabled())
             messagebox.showerror("Startup setting",str(e),parent=self.root)
 
+    def toggle_semantic(self):
+        self.store.set("semantic_screen",self.semantic.get())
+        self.screen_generation+=1; self.screen=None; self.last_semantic=0
+        self.clear_attachment()
+
     def toggle_monitor(self):
         self.store.set("screen",self.monitor.get())
-        self.screen=None; self.screen_generation+=1; self.clear_attachment()
+        self.screen=None; self.screen_generation+=1; self.next_screen=0; self.last_semantic=0; self.clear_attachment()
         self.screen_var.set("Screen context on · quiet" if self.monitor.get() else "Screen context off")
 
     def save_exclusions(self):
         terms=[s.strip()[:100] for s in self.exclusions.get().split(",") if s.strip()][:50]
         self.store.set("exclusions",terms)
-        self.screen_generation+=1; self.screen=None; self.clear_attachment()
+        self.screen_generation+=1; self.screen=None; self.last_semantic=0; self.clear_attachment()
 
     def open_data(self):
         if os.name=="nt": os.startfile(str(self.store.root))

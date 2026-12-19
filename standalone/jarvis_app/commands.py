@@ -6,6 +6,7 @@ from itertools import islice
 
 def parse_command(text):
     stripped=text.strip()
+    if stripped.casefold() in {"pc status","system status","computer status"}: return ("status",None)
     for name in APPS:
         if stripped.casefold() in {f"open {name}".casefold(),f"launch {name}".casefold()}:
             return ("open_app",name)
