@@ -1,0 +1,69 @@
+{
+  "scope": "legacy pure-function fixtures, not desktop/model E2E",
+  "results": [
+    {
+      "name": "status error",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0005880000000075825,
+      "p95_ms": 0.0028739999999913834
+    },
+    {
+      "name": "status complete",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0007200000000011642,
+      "p95_ms": 0.0024279999999947677
+    },
+    {
+      "name": "private window",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0006910000000033278,
+      "p95_ms": 0.0072539999999889915
+    },
+    {
+      "name": "redact",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0008960000000115542,
+      "p95_ms": 0.004937000000012404
+    },
+    {
+      "name": "ocr guard",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.00023000000000195087,
+      "p95_ms": 0.0022430000000071004
+    },
+    {
+      "name": "focus",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0013110000000011723,
+      "p95_ms": 0.00991900000001067
+    },
+    {
+      "name": "power",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0002449999999925012,
+      "p95_ms": 0.002005999999994401
+    },
+    {
+      "name": "recovery",
+      "pass": true,
+      "error": null,
+      "n": 100,
+      "p50_ms": 0.0007569999999930133,
+      "p95_ms": 0.004080999999999335
+    }
+  ]
+}

@@ -9,6 +9,7 @@ import math
 import operator
 from concurrent.futures import ThreadPoolExecutor
 from .workspace import Workspace
+from .recovery import classify,hint,read_with_retry
 
 MAX_ROUNDS=4
 MAX_CALLS=8
@@ -105,7 +106,7 @@ class ToolSession:
                     name,args=self.validate(call)
                     key=json.dumps([name,args],sort_keys=True)
                     if key in self.cache: output.append((name,key,None)); continue
-                    if key not in pending: pending[key]=pool.submit(self.invoke,name,args)
+                    if key not in pending: pending[key]=pool.submit(read_with_retry,lambda n=name,a=args:self.invoke(n,a),cancel)
                     output.append((name,key,None))
                 except (ValueError,PermissionError) as e:
                     output.append(("rejected",None,str(e)))
@@ -117,8 +118,9 @@ class ToolSession:
                         value=pending[key].result()
                         encoded=json.dumps({"ok":True,"data":value},ensure_ascii=False)
                         self.cache[key]=encoded if len(encoded)<=MAX_RESULT else json.dumps({"ok":True,"truncated":True,"data":str(value)[:MAX_RESULT//2]},ensure_ascii=False)
-                    except (ValueError,PermissionError,OSError,ArithmeticError,SyntaxError):
-                        self.cache[key]=json.dumps({"ok":False,"error":"Read failed. Refresh the file list or correct the arguments; identical calls will not be retried."})
+                    except (ValueError,PermissionError,OSError,ArithmeticError,SyntaxError) as e:
+                        kind=classify(e)
+                        self.cache[key]=json.dumps({"ok":False,"kind":kind,"error":hint(kind),"identical_call_blocked":True})
                 result.append((name,self.cache[key] if key is not None else json.dumps({"ok":False,"error":error})))
             return result
 

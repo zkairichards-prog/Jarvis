@@ -49,7 +49,6 @@ def main():
             value=("Line one\nLine two — test\n"*80)
             _,r=operate("fill",field,"ControlType.Edit",value,ident,details=details)
             assert r["verified"],r
-            # Exercise browser UIA protocol against the same synthetic window.
             from jarvis_app.native_control import controls
             r=controls(hwnd,p.pid,"fill","Text field 1","ControlType.Edit",value+"end")
             assert r["verified"],r
