@@ -136,11 +136,11 @@ class App:
         label(copy,"Ready when you are.",PANEL,TEXT,21,"bold").pack(anchor="w",pady=(7,4))
         label(copy,"Ask a question, delegate a task, or inspect a project.",PANEL,MUTED,10,wraplength=510,justify="left").pack(anchor="w")
         actions=frame(copy,PANEL); actions.pack(anchor="w",pady=(12,0))
-        button(actions,"Open an app",self.open_app).pack(side="left")
-        button(actions,"Read a file",self.attach_file).pack(side="left",padx=6)
-        button(actions,"Attach image",self.attach_image).pack(side="left")
-        button(actions,"Capture window",self.capture_window).pack(side="left",padx=4)
-        button(actions,"Project folder",self.attach_folder).pack(side="left",padx=6)
+        for i,(title,action) in enumerate([
+            ("Open an app",self.open_app),("Read a file",self.attach_file),
+            ("Attach image",self.attach_image),("Capture window",self.capture_window),
+            ("Project folder",self.attach_folder)]):
+            button(actions,title,action).grid(row=i//3,column=i%3,sticky="w",padx=(0,5),pady=2)
         chat=frame(p,FIELD,highlightbackground=BORDER,highlightthickness=1)
         chat.grid(row=1,column=0,sticky="nsew"); chat.grid_columnconfigure(0,weight=1); chat.grid_rowconfigure(0,weight=1)
         self.log=textbox(chat,False,6,highlightthickness=0)
@@ -159,15 +159,14 @@ class App:
         self.input=textbox(compose,True,2); self.input.grid(row=1,column=0,columnspan=2,sticky="ew")
         self.input.bind("<Return>",self.on_enter)
         bar=frame(compose); bar.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(8,0))
-        button(bar,"Talk",self.talk).pack(side="left")
-        button(bar,"Stop speech",self.stop_speech).pack(side="left",padx=4)
-        button(bar,"Browser",self.browser_dialog).pack(side="left")
-        button(bar,"Watch finish",self.start_watch).pack(side="left",padx=4)
-        button(bar,"Open URL",self.open_url).pack(side="left")
-        button(bar,"Use screen",self.attach_screen).pack(side="left",padx=6)
-        button(bar,"Save last reply",self.save_reply).pack(side="left")
-        button(bar,"Send",self.submit,True).pack(side="right")
-        ttk.Checkbutton(bar,text="Use tools",variable=self.agent_mode).pack(side="right",padx=5)
+        for i,(title,action) in enumerate([
+            ("Talk",self.talk),("Stop speech",self.stop_speech),("Browser",self.browser_dialog),
+            ("Watch finish",self.start_watch),("Open URL",self.open_url),("Use screen",self.attach_screen),
+            ("Save reply",self.save_reply)]):
+            button(bar,title,action).grid(row=i//4,column=i%4,sticky="w",padx=(0,5),pady=2)
+        bar.grid_columnconfigure(4,weight=1)
+        ttk.Checkbutton(bar,text="Use tools",variable=self.agent_mode).grid(row=0,column=4,sticky="e")
+        button(bar,"Send",self.submit,True).grid(row=1,column=4,sticky="e")
 
     def on_enter(self,event):
         if event.state & 1: return None
