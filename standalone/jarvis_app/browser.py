@@ -18,7 +18,7 @@ Add-Type -AssemblyName UIAutomationTypes
 $req=[Console]::In.ReadToEnd() | ConvertFrom-Json
 $root=[System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$req.hwnd))
 if ($root.Current.ProcessId -ne [int]$req.pid) { throw 'Stale window' }
-$walker=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+$walker=[System.Windows.Automation.TreeWalker]::RawViewWalker
 $q=[System.Collections.Generic.Queue[object]]::new(); $q.Enqueue($root)
 $tabs=@(); $fields=@(); $buttons=@(); $controls=@(); $addresses=@(); $nodes=0
 while ($q.Count -gt 0 -and $nodes -lt 1800) {
@@ -27,7 +27,7 @@ while ($q.Count -gt 0 -and $nodes -lt 1800) {
   if ($c.IsPassword) { continue }
   $name=[string]$c.Name
   if ($role -eq 'ControlType.TabItem' -and !$c.IsOffscreen) { $tabs+=@{name=$name.Substring(0,[Math]::Min(160,$name.Length));node=$n} }
-  if ($role -eq 'ControlType.Edit') {
+  if ($role -eq 'ControlType.Edit' -and !$c.IsOffscreen) {
     if ($name -in @('Address and search bar','Search or enter web address','Search with Google or enter address','Search or enter address')) {
       try { $v=$n.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value; $addresses+=@($v) } catch {}
     } elseif ($name -and $name -notmatch '(?i)password|passcode|verification|security code|one.time|credit card|api.key|token|credential') {
@@ -46,7 +46,7 @@ while ($q.Count -gt 0 -and $nodes -lt 1800) {
 }
 if ($q.Count -gt 0 -or $nodes -ge 1800) { throw 'Accessibility tree exceeds limit' }
 if ($req.op -eq 'read') {
-  $docs=@(); $walker2=[System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $docs=@(); $walker2=[System.Windows.Automation.TreeWalker]::RawViewWalker
   $queue2=[Collections.Generic.Queue[object]]::new(); $queue2.Enqueue($root); $seen=0
   while ($queue2.Count -gt 0 -and $seen -lt 1800) {
     $n=$queue2.Dequeue(); $seen++; $c=$n.Current
