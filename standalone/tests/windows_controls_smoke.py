@@ -20,6 +20,11 @@ $f.Controls.Add($t)
 $p=New-Object System.Windows.Forms.TextBox
 $p.AccessibleName='Password'; $p.UseSystemPasswordChar=$true; $p.Top=130
 $f.Controls.Add($p)
+$l=New-Object System.Windows.Forms.Label
+$l.Text='Notes'; $l.Width=120; $l.Top=0
+$t.Top=25; $t.TabIndex=1; $l.TabIndex=0
+$f.Controls.Add($l)
+$f.StartPosition='CenterScreen'; $f.TopMost=$true
 $f.Add_Shown({[IO.File]::WriteAllText($env:JARVIS_CONTROL_READY,$f.Handle.ToInt64().ToString())})
 [void]$f.ShowDialog()
 """
@@ -34,6 +39,7 @@ def main():
             end=time.monotonic()+15
             while not marker.exists() and p.poll() is None and time.monotonic()<end: time.sleep(.1)
             assert marker.exists(),"Fixture did not open"
+            time.sleep(1)
             hwnd=int(marker.read_text()); info={"hwnd":hwnd,"pid":p.pid,"process":"notepad.exe"}
             details=lambda:("ok","fixture",info)
             ident,data=operate(details=details)
