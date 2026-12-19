@@ -1,16 +1,124 @@
+"""Desktop entry point with a verified window startup and actionable local diagnostics."""
+import argparse
+import json
+import logging
+import os
 import sys
-if __name__ == "__main__":
-    if "--smoke" in sys.argv:
-        import tempfile
-        from jarvis_app.store import Store
-        from jarvis_app.policy import requires_approval
-        from jarvis_app.model import Ollama
-        from jarvis_app.desktop import active_window
-        with tempfile.TemporaryDirectory() as d:
-            s=Store(d); s.remember("smoke test"); assert s.memories("smoke")
-            j=s.enqueue("test"); assert s.transition(j,"queued","running")
-            s.close(); s=Store(d); assert s.jobs()[0]["state"]=="paused"; s.close()
-            assert requires_approval("send")
-        sys.exit(0)
-    from jarvis_app.app import main
-    main()
+import tempfile
+from pathlib import Path
+
+def smoke():
+    from jarvis_app.store import Store
+    from jarvis_app.policy import requires_approval
+    with tempfile.TemporaryDirectory() as d:
+        s=Store(d); s.remember("smoke test"); assert s.memories("smoke")
+        j=s.enqueue("test"); assert s.transition(j,"queued","running")
+        s.close(); s=Store(d); assert s.jobs()[0]["state"]=="paused"; s.close()
+        assert requires_approval("send")
+
+def ui_smoke(path):
+    """Exercise the real desktop widgets and queue, with an explicitly fake model."""
+    import tkinter as tk
+    import time
+    from jarvis_app.app import App
+    from jarvis_app.store import Store
+    class Fixture:
+        def stream(self,messages,cancel,image=None):
+            yield "Fixture "
+            yield "reply."
+    with tempfile.TemporaryDirectory() as d:
+        root=tk.Tk()
+        app=App(root,Store(d),tray_enabled=False,model_factory=Fixture,auto_tick=False)
+        root.update()
+        assert root.winfo_viewable()
+        assert root.winfo_width()>=880 and root.winfo_height()>=610
+        for page in app.pages:
+            app.nav_buttons[page].invoke(); root.update()
+            assert app.page==page
+        app.monitor.set(True); app.toggle_monitor()
+        assert app.store.get("screen") is True
+        app.handle_event(("screen",("ok","Fixture window"),app.screen_generation))
+        assert app.screen=="Fixture window"
+        app.handle_event(("screen",("private",None),app.screen_generation))
+        assert app.screen is None
+        app.monitor.set(False); app.toggle_monitor()
+        app.show("Command"); root.update()
+        app.input.insert("1.0","Test the actual user interface.")
+        app.submit()
+        deadline=time.monotonic()+8
+        while app.worker.active and time.monotonic()<deadline:
+            root.update()
+            try:
+                event=app.events.get_nowait(); app.handle_event(event)
+            except __import__("queue").Empty: pass
+            time.sleep(.02)
+        assert not app.worker.active
+        assert "Fixture reply." in app.log.get("1.0","end")
+        assert app.store.jobs()[0]["state"]=="completed"
+        app.show("Tasks"); root.update(); assert len(app.tasks.get_children())==1
+        app.show("Command"); root.update()
+        report={"window":root.title(),"size":[root.winfo_width(),root.winfo_height()],
+                "pages":list(app.pages),"fixtures":True,"privacy":True,"queue":True}
+        try:
+            from PIL import ImageGrab
+            x,y=root.winfo_rootx(),root.winfo_rooty()
+            image=ImageGrab.grab(bbox=(x,y,x+root.winfo_width(),y+root.winfo_height()))
+            if image.getextrema() and any(a!=b for a,b in image.convert("RGB").getextrema()):
+                image.save(Path(path).with_suffix(".png"))
+                report["screenshot"]=True
+        except Exception:
+            report["screenshot"]=False
+        Path(path).write_text(json.dumps(report,indent=2),encoding="utf-8")
+        app.shutdown()
+
+def main():
+    from jarvis_app.lifecycle import APP_ID, Instance, data_root, configure_logging, focus_existing
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--smoke",action="store_true")
+    parser.add_argument("--ui-smoke")
+    parser.add_argument("--ready-file")
+    parser.add_argument("--startup",action="store_true")
+    args=parser.parse_args()
+    root_path=data_root()
+    instance=None
+    try:
+        configure_logging(root_path)
+        if args.smoke:
+            smoke(); return 0
+        if args.ui_smoke:
+            ui_smoke(args.ui_smoke); return 0
+        instance=Instance(root_path)
+        if instance.already:
+            focus_existing()
+            return 0
+        if os.name=="nt":
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        import tkinter as tk
+        from jarvis_app.app import App
+        root=tk.Tk()
+        app=App(root)
+        root.update_idletasks()
+        root.update()
+        if not root.winfo_viewable():
+            raise RuntimeError("Desktop window did not become visible.")
+        logging.info("Main window ready: %sx%s",root.winfo_width(),root.winfo_height())
+        if args.ready_file:
+            Path(args.ready_file).write_text(json.dumps({"visible":True,"title":root.title(),"version":__import__("jarvis_app").__version__}),encoding="utf-8")
+        root.mainloop()
+        return 0
+    except Exception:
+        logging.exception("JARVIS failed to start")
+        if args.ui_smoke or args.smoke:
+            return 1
+        msg="JARVIS could not start. See the startup log at:\n"+str(root_path/"startup.log")
+        if os.name=="nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None,msg,"JARVIS startup error",0x10)
+        else: print(msg,file=sys.stderr)
+        return 1
+    finally:
+        if instance: instance.close()
+
+if __name__=="__main__":
+    sys.exit(main())

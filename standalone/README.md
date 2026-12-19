@@ -1,43 +1,71 @@
-# JARVIS Standalone 1.0.0
+# JARVIS Standalone 1.1.0 — Command Center
 
-This is a new independent Windows desktop implementation. It does not import,
-launch or discover the legacy app, its data, Node, or its model SDK. It uses
-Python/Tk, SQLite, Windows System.Speech and a local Ollama HTTP endpoint.
-Ollama and a compatible local model must be installed separately. The app
-runs as the current user and stores its data under LocalAppData/JARVIS.
+An independent Windows x64 personal desktop assistant, using native Python/Tk,
+SQLite, Windows speech and loopback Ollama. No Roamies process, sidecar,
+settings directory, runtime SDK, Node installation or Roamies service is
+needed. The earlier implementation remains untouched and separately licensed.
 
-## Scope
+## Install and use
 
-This initial implementation supports local streamed chat/draft jobs, persistent
-memory, paused crash recovery, scheduled draft queues, push-to-talk through
-Windows speech recognition, optional spoken replies, and quiet foreground
-window-title context with exclusions. It does not yet provide the legacy
-visual/OCR pipeline, full desktop automation, browser agents, provider
-integrations, or a worker that survives closing the app. Scheduled jobs are
-queued for review while the app is open. No external sends or purchases are
-implemented. No automatic migration is performed.
+1. Quit any running standalone JARVIS through its tray menu or Settings.
+2. Run the Windows installer and optionally select **Start JARVIS when I sign
+   into Windows**. The installer creates desktop and Start menu shortcuts.
+3. Launch JARVIS. In **Settings** select a local Ollama text model (default
+   qwen3:4b). Ollama is separate; it must be installed and running. No API key
+   is needed for local inference. Model availability is probed asynchronously.
+4. In **Command** type a request or press Talk, review recognized text and
+   submit. Responses stream. You can attach a chosen text file or image.
+   Image input uses the chosen vision model (default qwen3-vl:4b-instruct);
+   the local server must explicitly report image capability.
+5. **Tasks** queues, pauses, cancels and resumes drafts. A failed or interrupted
+   draft is never blindly replayed. Work can continue with the window minimized.
+   Close to the tray if available; explicitly Quit to stop work. **Routines**
+   creates scheduled text drafts, optionally processed automatically.
+6. **Memory** saves facts only with user action. Settings include opt-in quiet
+   foreground title awareness and exclusion words/app names. Screen awareness
+   is OFF by default, stores no screenshots, and never narrates changes.
+   You may attach a recent non-excluded window title to a request; the resulting
+   reply may contain that title and is saved locally. Image attachments are
+   explicitly selected files, not continuous screenshots.
 
-## Build and test
+Local data and startup diagnostics: %LOCALAPPDATA%\JARVIS\startup.log.
+Task goals and responses are stored in the local SQLite database; the data is
+not encrypted at rest. No migration from legacy Roamies data is attempted.
+The installer retains the database on uninstall. Registry startup is per-user,
+opt-in, and removable from Settings. No administrator access.
 
-On Windows x64 install Python 3.12, NSIS and the pinned build dependency:
+## Tested scope and limitations
+
+The UI smoke exercises the actual Tk window, navigation, privacy state and
+queued reply. The reply uses a labeled test fixture, not real Ollama inference.
+Windows CI tests install/start/uninstall and verifies desktop/Start menu links.
+Model output is text only; no autonomous external sends, purchases, risky
+settings, arbitrary command execution or unrestricted application control.
+The explicitly requested approved system apps can be launched from chat.
+Windows speech and real model inference depend on the user's installation and
+are not verified on their PC. This prototype has no built-in browser agent,
+UI Automation/OCR, automatic updates or wake word. The manual update status
+does not show a misleading error code. This is a foundation, not full
+feature parity with the previous app.
+
+## Build and test (Windows x64, Python 3.12, NSIS)
 
     python -m pip install -r requirements-build.txt
     python -m unittest discover -s tests -v
     python main.py --smoke
-    python -m PyInstaller --noconfirm --clean --windowed --name JARVIS main.py
+    python main.py --ui-smoke source-ui.json
+    python build_assets.py
+    python -m PyInstaller --noconfirm --clean --windowed --name JARVIS --icon build_assets/jarvis.ico --hidden-import pystray._win32 --add-data "build_assets/licenses;licenses" main.py
     makensis installer/jarvis.nsi
 
-The NSIS installer is per-user and registers JARVIS. Uninstall retains user
-data. The GitHub Actions workflow tests installation, launch and removal on
-a Windows runner. Installers are unsigned unless separately signed with a
-legitimate code-signing certificate.
+The GitHub Actions workflow independently installs and runs the packaged app
+without building or installing the old app. An installer is unsigned unless
+actually signed with a configured legitimate code-signing certificate.
 
-## Provenance
+## Licensing
 
-The standalone Python, NSIS and workflow files were written for this project.
-No source from the previous Roamies-based implementation is copied into this
-package. Python/Tk, PyInstaller (including its bootloader exception), NSIS,
-Windows speech and Ollama remain independent components under their respective
-licenses. Review their notices when redistributing a bundled build. The old
-repository remains separately licensed under AGPL-3.0; its existing notices
-must remain with any distribution of that code.
+Original standalone Python, NSIS and workflow files are project code.
+No legacy source is included in the standalone executable. Python/Tk,
+PyInstaller (with its bootloader exception), Pillow, pystray, six, NSIS,
+Windows and Ollama remain independent components. Source and third-party
+notices are bundled by the build; the original repository is AGPL-3.0.

@@ -1,2 +1,2 @@
-"""JARVIS standalone desktop runtime."""
-__version__ = "1.0.0"
+"""JARVIS independent desktop runtime."""
+__version__ = "1.1.0"

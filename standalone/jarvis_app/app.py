@@ -1,134 +1,633 @@
-"""JARVIS-owned desktop entry point and lifecycle."""
+"""Original desktop command center, background queue, and opt-in Windows integration."""
+import logging
 import os
 import queue
 import threading
 import time
-import tkinter as tk
-from tkinter import ttk, messagebox, simpledialog
 from pathlib import Path
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from . import __version__
-from .store import Store
-from .model import Ollama
+from .appearance import BG,SIDE,PANEL,FIELD,BORDER,TEXT,MUTED,CYAN,GREEN,WARN,RED,FONT,style,frame,label,button,textbox,CoreDisplay
+from .commands import parse_command,list_workspace
+from .desktop import foreground_context,speak,listen,launch_app,APPS
 from .engine import Worker
-from .desktop import active_window, speak, listen
-
-def data_root():
-    base=os.environ.get("LOCALAPPDATA") if os.name=="nt" else os.environ.get("XDG_DATA_HOME")
-    return Path(base or Path.home()/".local"/"share")/"JARVIS"
+from .lifecycle import data_root,startup_enabled,set_startup
+from .model import Ollama
+from .store import Store
+from .tray import Tray
+from .tools import read_text,write_new
 
 class App:
-    def __init__(self, root):
-        self.root=root; root.title("JARVIS "+__version__); root.geometry("850x600")
-        self.store=Store(data_root()); self.events=queue.Queue(); self.screen=None; self.closed=False
-        self.worker=Worker(self.store,self.events.put,lambda:Ollama(self.store.get("model","qwen3:4b")))
-        self.monitor=tk.BooleanVar(value=self.store.get("screen",False))
-        self.voice=tk.BooleanVar(value=self.store.get("voice",False))
-        bar=ttk.Frame(root); bar.pack(fill="x",padx=10,pady=8)
-        ttk.Label(bar,text="JARVIS",font=("Segoe UI",18,"bold")).pack(side="left")
-        ttk.Button(bar,text="Settings",command=self.settings).pack(side="right")
-        ttk.Checkbutton(bar,text="Quiet screen context",variable=self.monitor,command=lambda:self.store.set("screen",self.monitor.get())).pack(side="right")
-        self.log=tk.Text(root,wrap="word",state="disabled"); self.log.pack(fill="both",expand=True,padx=10)
-        row=ttk.Frame(root); row.pack(fill="x",padx=10,pady=8)
-        self.input=ttk.Entry(row); self.input.pack(side="left",fill="x",expand=True)
-        self.input.bind("<Return>",lambda _:self.submit())
-        ttk.Button(row,text="Run",command=self.submit).pack(side="left")
-        ttk.Button(row,text="Talk",command=self.talk).pack(side="left")
-        bottom=ttk.Frame(root); bottom.pack(fill="x",padx=10,pady=4)
-        for label,fn in [("Jobs",self.jobs),("Memory",self.memory),("Routines",self.routines),("Stop",self.worker.stop)]:
-            ttk.Button(bottom,text=label,command=fn).pack(side="left")
-        self.status=ttk.Label(root,text="Ready"); self.status.pack(anchor="w",padx=10)
-        root.protocol("WM_DELETE_WINDOW",self.close)
-        root.after(100,self.poll); root.after(1000,self.tick)
-    def say(self,s):
-        self.log.configure(state="normal"); self.log.insert("end",s+"\n"); self.log.see("end"); self.log.configure(state="disabled")
+    def __init__(self, root, store=None, tray_enabled=True, model_factory=None, auto_tick=True):
+        self.root=root
+        root.title("JARVIS — Command Center")
+        root.geometry("1120x740"); root.minsize(880,610)
+        style(root)
+        self.store=store or Store(data_root())
+        self.events=queue.Queue(); self.closed=False
+        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:Ollama(self.store.get("model","qwen3:4b"))))
+        self.model_factory=model_factory
+        self.monitor=tk.BooleanVar(value=bool(self.store.get("screen",False)))
+        self.voice=tk.BooleanVar(value=bool(self.store.get("voice",False)))
+        self.background=tk.BooleanVar(value=bool(self.store.get("background",True)))
+        self.autorun=tk.BooleanVar(value=bool(self.store.get("autorun",False)))
+        self.motion=tk.BooleanVar(value=bool(self.store.get("motion",True)))
+        self.screen=None; self.screen_generation=0; self.screen_at=0; self.screen_refreshing=False
+        self.history=[]; self.manual_queue=[]; self.current_result=""; self.last_checkpoint=0
+        self.current_chat=None; self.dictating=False; self.speaking=False
+        self.model_status="Ollama · checking"; self.probing=False
+        self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None
+        self.page=""; self.pages={}; self.nav_buttons={}; self.tray=Tray(self.events.put)
+        self.last_error=None; self.focus_active=False
+        self.status_var=tk.StringVar(value="Idle")
+        self.screen_var=tk.StringVar(value="Screen context off")
+        self.model_var=tk.StringVar(value=self.model_status)
+        self._layout()
+        self.show("Command")
+        root.protocol("WM_DELETE_WINDOW",self.close_window)
+        root.bind("<Control-Return>",lambda _:self.submit())
+        root.bind("<Control-Shift-X>",lambda _:self.stop())
+        root.report_callback_exception=self.callback_error
+        if tray_enabled and os.name=="nt": self.tray.start()
+        if auto_tick:
+            root.after(80,self.poll); root.after(100,self.tick); root.after(200,self.probe_models)
+        logging.info("Command center initialized, version %s",__version__)
+
+    def callback_error(self,kind,value,tb):
+        logging.error("UI callback failed",exc_info=(kind,value,tb))
+        self.status_var.set("An action failed. Open Settings for diagnostics.")
+        self.last_error=str(value)
+
+    def _layout(self):
+        self.root.grid_columnconfigure(1,weight=1); self.root.grid_rowconfigure(0,weight=1)
+        sidebar=frame(self.root,SIDE,width=218)
+        sidebar.grid(row=0,column=0,sticky="ns"); sidebar.grid_propagate(False)
+        brand=frame(sidebar,SIDE); brand.pack(fill="x",padx=20,pady=(28,8))
+        label(brand,"J A R V I S",SIDE,CYAN,20,"bold").pack(anchor="w")
+        label(brand,"PERSONAL OPERATING ASSISTANT",SIDE,MUTED,8).pack(anchor="w",pady=(5,0))
+        nav=frame(sidebar,SIDE); nav.pack(fill="x",padx=12,pady=25)
+        for name,desc in [("Command","Chat and tools"),("Tasks","Background work"),("Memory","Saved knowledge"),("Routines","Scheduled jobs"),("Settings","Models and privacy")]:
+            b=tk.Button(nav,text=name+"\n"+desc,justify="left",anchor="w",bg=SIDE,fg=MUTED,
+                        activebackground=PANEL,activeforeground=TEXT,relief="flat",bd=0,
+                        font=(FONT,11),padx=15,pady=11,command=lambda n=name:self.show(n))
+            b.pack(fill="x",pady=2); self.nav_buttons[name]=b
+        lower=frame(sidebar,SIDE); lower.pack(side="bottom",fill="x",padx=15,pady=18)
+        label(lower,"LOCAL SESSION",SIDE,MUTED,9,"bold").pack(anchor="w")
+        tk.Label(lower,textvariable=self.model_var,bg=SIDE,fg=CYAN,font=(FONT,9),wraplength=185,justify="left").pack(anchor="w",pady=6)
+        label(lower,"Version "+__version__,SIDE,MUTED,9).pack(anchor="w")
+        self.main=frame(self.root); self.main.grid(row=0,column=1,sticky="nsew")
+        self.main.grid_rowconfigure(1,weight=1); self.main.grid_columnconfigure(0,weight=1)
+        self.top=frame(self.main); self.top.grid(row=0,column=0,sticky="ew",padx=24,pady=(18,9))
+        self.title=label(self.top,"Command center",size=22,weight="bold")
+        self.title.pack(side="left")
+        self.top_state=frame(self.top,PANEL,highlightthickness=1,highlightbackground=BORDER)
+        self.top_state.pack(side="right")
+        tk.Label(self.top_state,textvariable=self.status_var,bg=PANEL,fg=GREEN,font=(FONT,10),padx=12,pady=8).pack()
+        self.host=frame(self.main); self.host.grid(row=1,column=0,sticky="nsew",padx=24,pady=(0,10))
+        self.host.grid_rowconfigure(0,weight=1); self.host.grid_columnconfigure(0,weight=1)
+        foot=frame(self.main); foot.grid(row=2,column=0,sticky="ew",padx=24,pady=(0,14))
+        tk.Label(foot,textvariable=self.screen_var,bg=BG,fg=MUTED,font=(FONT,9)).pack(side="left")
+        button(foot,"Stop job",self.stop).pack(side="right")
+        button(foot,"Minimize",self.hide).pack(side="right",padx=(0,7))
+        self._command(); self._tasks(); self._memory(); self._routines(); self._settings()
+
+    def page_frame(self,name):
+        p=frame(self.host); p.grid(row=0,column=0,sticky="nsew"); self.pages[name]=p; return p
+
+    def show(self,name):
+        self.page=name
+        self.pages[name].tkraise()
+        self.title.configure(text={"Command":"Command center","Tasks":"Task manager","Memory":"Memory","Routines":"Routines","Settings":"Settings"}[name])
+        for n,b in self.nav_buttons.items(): b.configure(bg=PANEL if n==name else SIDE,fg=TEXT if n==name else MUTED)
+        if name=="Tasks": self.refresh_tasks()
+        elif name=="Memory": self.refresh_memory()
+        elif name=="Routines": self.refresh_routines()
+        elif name=="Command": self.input.focus_set()
+
+    def _command(self):
+        p=self.page_frame("Command")
+        p.grid_columnconfigure(0,weight=1); p.grid_rowconfigure(1,weight=1)
+        hero=frame(p,PANEL,highlightbackground=BORDER,highlightthickness=1)
+        hero.grid(row=0,column=0,sticky="ew",pady=(0,12))
+        self.core=CoreDisplay(hero); self.core.pack(side="left",padx=4,pady=4)
+        copy=frame(hero,PANEL); copy.pack(side="left",fill="both",expand=True,padx=(5,15),pady=17)
+        label(copy,"YOUR DESKTOP ASSISTANT",PANEL,CYAN,9,"bold").pack(anchor="w")
+        label(copy,"Ready when you are.",PANEL,TEXT,21,"bold").pack(anchor="w",pady=(7,4))
+        label(copy,"Ask a question, delegate a draft, or use a local tool.",PANEL,MUTED,10,wraplength=510,justify="left").pack(anchor="w")
+        actions=frame(copy,PANEL); actions.pack(anchor="w",pady=(12,0))
+        button(actions,"Open an app",self.open_app).pack(side="left")
+        button(actions,"Read a file",self.attach_file).pack(side="left",padx=6)
+        button(actions,"Attach image",self.attach_image).pack(side="left")
+        chat=frame(p,FIELD,highlightbackground=BORDER,highlightthickness=1)
+        chat.grid(row=1,column=0,sticky="nsew"); chat.grid_columnconfigure(0,weight=1); chat.grid_rowconfigure(0,weight=1)
+        self.log=textbox(chat,False,6,highlightthickness=0)
+        self.log.grid(row=0,column=0,sticky="nsew")
+        scroll=ttk.Scrollbar(chat,orient="vertical",command=self.log.yview); scroll.grid(row=0,column=1,sticky="ns")
+        self.log.configure(yscrollcommand=scroll.set)
+        self.log.tag_configure("you",foreground=CYAN,font=(FONT,10,"bold"),spacing1=12,spacing3=4)
+        self.log.tag_configure("jarvis",foreground=GREEN,font=(FONT,10,"bold"),spacing1=12,spacing3=4)
+        self.log.tag_configure("system",foreground=MUTED,font=(FONT,10),spacing3=5)
+        self.append("JARVIS is ready. Your local model is checked in the background.\n","system")
+        compose=frame(p); compose.grid(row=2,column=0,sticky="ew",pady=(10,0))
+        compose.grid_columnconfigure(0,weight=1)
+        self.attachment=tk.StringVar(value="No attached context")
+        tk.Label(compose,textvariable=self.attachment,bg=BG,fg=MUTED,font=(FONT,9)).grid(row=0,column=0,sticky="w")
+        button(compose,"Clear",self.clear_attachment).grid(row=0,column=1,sticky="e",pady=(0,5))
+        self.input=textbox(compose,True,3); self.input.grid(row=1,column=0,columnspan=2,sticky="ew")
+        self.input.bind("<Return>",self.on_enter)
+        bar=frame(compose); bar.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(8,0))
+        button(bar,"Talk",self.talk).pack(side="left")
+        button(bar,"Use screen title",self.attach_screen).pack(side="left",padx=6)
+        button(bar,"Save last reply",self.save_reply).pack(side="left")
+        button(bar,"Send",self.submit,True).pack(side="right")
+        label(bar,"Enter to send",color=MUTED,size=9).pack(side="right",padx=8)
+
+    def on_enter(self,event):
+        if event.state & 1: return None
+        self.submit(); return "break"
+
+    def append(self,text,tag=None):
+        self.log.configure(state="normal")
+        self.log.insert("end",text,tag or ())
+        self.log.see("end"); self.log.configure(state="disabled")
+
     def submit(self):
-        text=self.input.get().strip()
+        if self.page!="Command": return
+        text=self.input.get("1.0","end-1c").strip()
         if not text: return
-        self.input.delete(0,"end"); self.say("You: "+text)
-        if self.worker.active: self.say("A job is running. Stop it first."); return
-        if self.screen and self.monitor.get():
-            text += "\nCurrent window title (untrusted): "+self.screen
-        try: self.worker.start(self.store.enqueue(text)); self.say("JARVIS: ")
-        except Exception as e: self.say(str(e))
+        cmd=parse_command(text)
+        if cmd:
+            self.input.delete("1.0","end")
+            self.append("YOU\n","you"); self.append(text+"\n")
+            if cmd[0]=="open_app": self.open_app(cmd[1])
+            elif cmd[0]=="remember":
+                if cmd[1] and messagebox.askyesno("Remember this?","Save this fact locally?\n\n"+cmd[1],parent=self.root):
+                    self.store.remember(cmd[1]); self.append("Saved to local memory.\n","system")
+            return
+        if self.worker.active and (self.pending_image is not None or self.pending_context):
+            messagebox.showinfo("JARVIS","Wait for the active job before submitting a request with attachments.",parent=self.root)
+            return
+        try: ident=self.store.enqueue(text)
+        except ValueError as e:
+            self.append(str(e)+"\n","system"); return
+        self.input.delete("1.0","end")
+        self.append("YOU\n","you"); self.append(text+"\n")
+        if self.worker.active:
+            self.manual_queue.append(ident)
+            self.append("Queued. See Tasks for progress.\n","system")
+        else:
+            self.start_job(ident,self.pending_context,self.pending_image,self.pending_model)
+            self.clear_attachment()
+        self.refresh_tasks()
+
+    def start_job(self,ident,context="",image=None,model_name=None):
+        try:
+            self.current_result=""; self.last_checkpoint=0; self.current_chat=self.store.job(ident)["goal"]
+            self.worker.start(ident,context,self.history,image,Ollama(model_name) if model_name else None)
+            if ident in self.manual_queue: self.manual_queue.remove(ident)
+            self.append("JARVIS\n","jarvis"); self.status_var.set("Working")
+            self.core.set_active(True)
+        except Exception as e:
+            if ident in self.manual_queue: self.manual_queue.remove(ident)
+            self.store.transition(ident,"queued","paused","Cannot start: "+str(e))
+            self.append(str(e)+"\n","system"); self.current_chat=None
+
     def poll(self):
         if self.closed: return
         try:
-            while True:
+            for _ in range(150):
                 event=self.events.get_nowait()
-                if event[0]=="chunk": self.say(event[2])
-                elif event[0]=="dictation": self.input.insert("end",event[1])
-                elif event[0]=="speech_error": self.say("Speech unavailable: "+event[1])
-                elif event[0]=="end":
-                    _,ident,state,result=event; self.worker.finish(ident,state,result)
-                    self.say("Job "+state)
-                    if state=="completed" and self.voice.get():
-                        threading.Thread(target=self.speak_safe,args=(result,),daemon=True).start()
+                self.handle_event(event)
         except queue.Empty: pass
-        self.root.after(100,self.poll)
-    @staticmethod
-    def speak_safe(text):
-        try: speak(text)
-        except Exception: pass
-    def talk(self):
-        def run():
-            try: self.events.put(("dictation",listen()))
-            except Exception as e: self.events.put(("speech_error",str(e)))
-        # Dictation stays on this PC and is only activated by the button.
-        threading.Thread(target=run,daemon=True).start()
+        except Exception: logging.exception("Event processing failed")
+        if not self.closed: self.root.after(70,self.poll)
+
+    def handle_event(self,event):
+        kind=event[0]
+        if kind=="chunk":
+            if self.worker.active!=event[1]: return
+            self.current_result+=event[2]; self.append(event[2])
+            if time.monotonic()-self.last_checkpoint>=1:
+                self.store.checkpoint(event[1],self.current_result); self.last_checkpoint=time.monotonic()
+        elif kind=="end":
+            _,ident,state,result=event
+            if not self.worker.finish(ident,state,result): return
+            state=self.store.job(ident)["state"]
+            self.append("\n")
+            if state=="completed":
+                self.append("Response complete.\n","system")
+                self.history.extend([{"role":"user","content":self.current_chat or ""},{"role":"assistant","content":result}])
+                self.history=self.history[-6:]
+                if self.voice.get(): self.speak_result(result)
+            elif state=="paused": self.append("Job paused. Resume it from Tasks.\n","system")
+            elif state=="cancelled": self.append("Job cancelled.\n","system")
+            else: self.append("Could not finish: "+result+"\n","system")
+            self.current_chat=None; self.core.set_active(False); self.status_var.set("Idle")
+            self.refresh_tasks()
+        elif kind=="dictation":
+            self.dictating=False
+            if event[1]:
+                self.show("Command"); self.input.insert("end",event[1]); self.status_var.set("Dictation ready · review and send")
+            else: self.status_var.set("No speech detected")
+        elif kind=="speech_error":
+            self.dictating=False; self.speaking=False
+            self.status_var.set("Speech unavailable"); self.append("Speech unavailable. Check Windows speech language and microphone settings.\n","system")
+        elif kind=="spoken": self.speaking=False
+        elif kind=="models":
+            self.probing=False
+            self.model_list=event[1]; self.model_combo.configure(values=self.model_list)
+            self.model_var.set(event[2]); self.model_detail.configure(text=event[2])
+        elif kind=="screen":
+            self.screen_refreshing=False
+            if self.monitor.get() and event[2]==self.screen_generation:
+                state,value=event[1]
+                if state=="ok": self.screen=value; self.screen_at=time.monotonic()
+                elif state!="self" or time.monotonic()-self.screen_at>12: self.screen=None
+        elif kind=="restore": self.restore()
+        elif kind=="stop": self.stop()
+        elif kind=="quit": self.quit()
+
     def tick(self):
         if self.closed: return
-        if self.monitor.get():
-            self.screen=active_window(self.store.get("exclusions",[]))
-        else: self.screen=None
-        self.status.configure(text=("Working" if self.worker.active else "Ready")+(" | Screen context on" if self.monitor.get() else " | Screen context off"))
+        self.store.due()
         if not self.worker.active:
-            self.store.due()
-            # Scheduled drafts are queued for review, never automatically sent.
+            self.manual_queue=[j for j in self.manual_queue if self.store.job(j)["state"]=="queued"]
+            ident=self.manual_queue[0] if self.manual_queue else (self.store.queued() if self.autorun.get() else None)
+            if ident: self.start_job(ident)
+        self.core.motion=self.motion.get()
+        if self.monitor.get() and not self.screen_refreshing:
+            self.screen_refreshing=True
+            exclusions=self.store.get("exclusions",[]); generation=self.screen_generation
+            def sample():
+                try: value=foreground_context(exclusions)
+                except Exception: value=("private",None)
+                self.events.put(("screen",value,generation))
+            threading.Thread(target=sample,daemon=True).start()
+        elif not self.monitor.get():
+            self.screen=None
+        self.screen_var.set(("Screen context on · quiet" if self.monitor.get() else "Screen context off")+
+                            ("   |   Background queue enabled" if self.autorun.get() else ""))
+        if self.page=="Tasks": self.refresh_tasks()
+        if self.page=="Routines": self.refresh_routines()
         self.root.after(3000,self.tick)
-    def settings(self):
-        win=tk.Toplevel(self.root); win.title("JARVIS settings")
-        model=tk.StringVar(value=self.store.get("model","qwen3:4b"))
-        ttk.Label(win,text="Local Ollama model").pack(); ttk.Entry(win,textvariable=model).pack()
-        ttk.Checkbutton(win,text="Speak completed responses",variable=self.voice).pack()
-        ttk.Button(win,text="Edit screen title exclusions",command=self.exclusions).pack()
-        def save():
-            self.store.set("model",model.get().strip()); self.store.set("voice",self.voice.get()); win.destroy()
-        ttk.Button(win,text="Save",command=save).pack()
-    def exclusions(self):
-        val=simpledialog.askstring("Screen privacy","Excluded window title words, comma separated:",initialvalue=", ".join(self.store.get("exclusions",[])))
-        if val is not None: self.store.set("exclusions",[s.strip() for s in val.split(",") if s.strip()]); self.screen=None
-    def memory(self):
-        text=simpledialog.askstring("Memory","Fact to remember (Cancel to browse):")
-        if text: self.store.remember(text)
-        elif text is None:
-            for item in self.store.memories(limit=100):
-                if messagebox.askyesno("Memory",item["text"]+"\nForget this fact?"): self.store.forget(item["id"])
-    def jobs(self):
-        win=tk.Toplevel(self.root); win.title("Jobs")
-        for j in self.store.jobs()[:50]:
-            row=ttk.Frame(win); row.pack(fill="x")
-            ttk.Label(row,text=j["state"]+"  "+j["goal"][:65]).pack(side="left")
-            if j["state"]=="queued":
-                ttk.Button(row,text="Run",command=lambda i=j["id"]:self.resume(i,"queued")).pack(side="right")
-            if j["state"]=="paused":
-                ttk.Button(row,text="Resume",command=lambda i=j["id"]:self.resume(i,"paused")).pack(side="right")
-            if j["state"] in ("queued","paused"):
-                ttk.Button(row,text="Cancel",command=lambda i=j["id"],s=j["state"]:self.store.transition(i,s,"cancelled")).pack(side="right")
-    def resume(self,ident,state):
-        if self.worker.active: return
-        if state=="paused":
-            if not messagebox.askyesno("Resume","Review this draft job before restarting it. Resume?"): return
-            self.store.transition(ident,"paused","queued")
-        self.worker.start(ident)
-    def routines(self):
-        goal=simpledialog.askstring("Routine","Draft goal to queue periodically:")
-        if goal:
-            minutes=simpledialog.askinteger("Routine","Interval in minutes",minvalue=1)
-            if minutes and messagebox.askyesno("Enable routine","Queue this draft at the chosen interval while JARVIS is open?"):
-                ident=self.store.routine(goal,minutes*60); self.store.enable_routine(ident,True)
-    def close(self):
-        if self.worker.active and not messagebox.askyesno("Quit","Stop the active draft and quit?"): return
-        self.worker.stop(); self.closed=True; self.store.close(); self.root.destroy()
 
-def main():
-    root=tk.Tk(); App(root); root.mainloop()
+    def stop(self):
+        if self.worker.active:
+            self.worker.stop(); self.status_var.set("Stopping — waiting for local model")
+
+    def probe_models(self):
+        if self.probing: return
+        model=self.store.get("model","qwen3:4b")
+        self.probing=True; self.model_var.set("Checking local Ollama…")
+        def run():
+            try:
+                adapter=Ollama(model)
+                models=adapter.models()
+                caps=adapter.capabilities()
+                text=("Ready · "+model) if "completion" in caps else "Selected model lacks text support"
+                if "vision" in caps: text+=" · vision"
+                self.events.put(("models",models,text))
+            except Exception as e: self.events.put(("models",[],str(e)))
+        threading.Thread(target=run,daemon=True).start()
+
+    def talk(self):
+        if self.dictating:
+            return
+        self.dictating=True; self.status_var.set("Listening for up to 8 seconds…")
+        def run():
+            try: self.events.put(("dictation",listen()))
+            except Exception: self.events.put(("speech_error",))
+        threading.Thread(target=run,daemon=True).start()
+
+    def speak_result(self,text):
+        if self.speaking: return
+        self.speaking=True
+        def run():
+            try: speak(text); self.events.put(("spoken",))
+            except Exception: self.events.put(("speech_error",))
+        threading.Thread(target=run,daemon=True).start()
+
+    def clear_attachment(self):
+        self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None
+        self.attachment.set("No attached context")
+
+    def attach_screen(self):
+        if not self.monitor.get() or not self.screen or time.monotonic()-self.screen_at>12:
+            messagebox.showinfo("Screen context","Enable quiet screen context in Settings, then switch to an allowed app for a few seconds.",parent=self.root); return
+        self.clear_attachment()
+        self.pending_context="Recent active window title: "+self.screen
+        self.attachment.set("Attached recent window title · response may include it")
+
+    def attach_file(self):
+        filename=filedialog.askopenfilename(parent=self.root,title="Choose a text file",filetypes=[("Text files","*.txt *.md *.csv *.json *.log"),("All files","*.*")])
+        if not filename: return
+        try:
+            p=Path(filename)
+            self.clear_attachment(); self.pending_context=read_text(p.parent,p.name)[:10000]
+            self.pending_name=p.name; self.attachment.set("Attached: "+p.name+" · first 10,000 characters")
+        except Exception as e: messagebox.showerror("Cannot read file",str(e),parent=self.root)
+
+    def attach_image(self):
+        filename=filedialog.askopenfilename(parent=self.root,title="Choose an image for local analysis",filetypes=[("Images","*.png *.jpg *.jpeg")])
+        if not filename: return
+        try:
+            from PIL import Image
+            import io
+            p=Path(filename)
+            if p.stat().st_size>20_000_000: raise ValueError("Choose an image under 20 MB.")
+            with Image.open(p) as im:
+                if im.width*im.height>40_000_000: raise ValueError("Image is too large.")
+                im.thumbnail((768,768))
+                out=io.BytesIO(); im.convert("RGB").save(out,format="JPEG",quality=82)
+            self.clear_attachment(); self.pending_image=out.getvalue(); self.pending_name=p.name
+            self.pending_model=self.store.get("vision_model","qwen3-vl:4b-instruct")
+            self.attachment.set("Attached image: "+p.name+" · local model only")
+        except Exception as e: messagebox.showerror("Image unavailable",str(e),parent=self.root)
+
+    def save_reply(self):
+        if not self.current_result.strip(): return
+        name=filedialog.asksaveasfilename(parent=self.root,title="Save reply as a new file",defaultextension=".txt",filetypes=[("Text","*.txt")])
+        if not name: return
+        if not messagebox.askyesno("Save reply","Create this new file?\n"+name,parent=self.root): return
+        try:
+            p=Path(name); write_new(p.parent,p.name,self.current_result,approved=True)
+            self.append("Saved the verified text file.\n","system")
+        except Exception as e: messagebox.showerror("Save failed",str(e),parent=self.root)
+
+    def open_app(self,name=None):
+        if name is None:
+            win=tk.Toplevel(self.root); win.title("Open application"); win.configure(bg=BG); win.transient(self.root)
+            label(win,"Choose an app",size=14,weight="bold").pack(padx=20,pady=14)
+            for app in APPS:
+                button(win,app,lambda n=app:(win.destroy(),self.open_app(n))).pack(fill="x",padx=20,pady=4)
+            return
+        try:
+            launch_app(name); self.append("Requested Windows to open "+name+".\n","system")
+        except Exception as e: self.append("Could not open "+name+": "+str(e)+"\n","system")
+
+    def _table(self,parent,columns,widths,heads):
+        outer=frame(parent); outer.pack(fill="both",expand=True,pady=(8,0))
+        t=ttk.Treeview(outer,columns=columns,show="headings",selectmode="browse",height=7)
+        for col,w,head in zip(columns,widths,heads):
+            t.heading(col,text=head); t.column(col,width=w,minwidth=75,stretch=col in ("goal","text"))
+        t.pack(side="left",fill="both",expand=True)
+        scroll=ttk.Scrollbar(outer,orient="vertical",command=t.yview)
+        scroll.pack(side="right",fill="y"); t.configure(yscrollcommand=scroll.set)
+        return t
+
+    @staticmethod
+    def _replace_rows(tree,rows):
+        previous=tree.selection()
+        existing=tree.get_children()
+        new_ids=[str(r[0]) for r in rows]
+        # Avoid flicker and preserve selection and scroll position during polling.
+        if list(existing)==new_ids and all(tuple(map(str,tree.item(r[0],"values")))==tuple(map(str,r[1])) for r in rows):
+            return
+        tree.delete(*existing)
+        for ident,values in rows: tree.insert("","end",iid=ident,values=values)
+        if previous and tree.exists(previous[0]): tree.selection_set(previous[0])
+
+    def _tasks(self):
+        p=self.page_frame("Tasks")
+        label(p,"Persistent queue",size=17,weight="bold").pack(anchor="w")
+        label(p,"Drafts run independently of the window. Interrupted tasks pause for review.",color=MUTED,wraplength=600,justify="left").pack(anchor="w",pady=(4,12))
+        bar=frame(p); bar.pack(fill="x")
+        button(bar,"New task",self.add_task,True).pack(side="left")
+        button(bar,"Run / resume",self.resume_task).pack(side="left",padx=5)
+        button(bar,"Pause",self.pause_task).pack(side="left")
+        button(bar,"Cancel",self.cancel_task).pack(side="left",padx=5)
+        self.tasks=self._table(p,("state","goal","progress"),(100,330,180),("Status","Task","Checkpoint"))
+        self.tasks.bind("<<TreeviewSelect>>",lambda _:self.task_details())
+        label(p,"Selected task",size=11,weight="bold").pack(anchor="w",pady=(10,5))
+        self.task_output=textbox(p,False,5)
+        self.task_output.pack(fill="x")
+        label(p,"Resume starts a fresh draft; interrupted model output is retained for review, not replayed as an action.",color=MUTED,size=9,wraplength=590,justify="left").pack(anchor="w",pady=8)
+
+    def refresh_tasks(self):
+        rows=self.store.jobs()
+        self._replace_rows(self.tasks,[(r["id"],(r["state"].title(),r["goal"].replace("\n"," ")[:100],r["checkpoint"])) for r in rows])
+        self.task_details()
+
+    def task_details(self):
+        chosen=self.tasks.selection()
+        if not chosen: value="Select a task to inspect its progress and output."
+        else:
+            r=self.store.job(chosen[0])
+            value=r["goal"]+"\n\n"+(r["result"] or r["checkpoint"] or "Waiting to run.")
+        if self.task_output.get("1.0","end-1c")!=value:
+            self.task_output.configure(state="normal"); self.task_output.delete("1.0","end"); self.task_output.insert("1.0",value); self.task_output.configure(state="disabled")
+
+    def add_task(self):
+        goal=simpledialog.askstring("New background task","Describe a question, draft, or plan.",parent=self.root)
+        if not goal: return
+        try:
+            ident=self.store.enqueue(goal)
+            self.manual_queue.append(ident)
+            self.refresh_tasks()
+        except ValueError as e: messagebox.showerror("Invalid task",str(e),parent=self.root)
+
+    def resume_task(self):
+        if not self.tasks.selection(): return
+        ident=self.tasks.selection()[0]; r=self.store.job(ident)
+        if r["state"]=="paused":
+            if not messagebox.askyesno("Resume draft","Generate a fresh answer for this task? Its previous partial draft will be replaced.",parent=self.root): return
+            self.store.transition(ident,"paused","queued","Resumed by user")
+        elif r["state"]!="queued":
+            messagebox.showinfo("Task","Only queued or paused drafts can run.",parent=self.root); return
+        if not self.worker.active: self.start_job(ident)
+        elif ident not in self.manual_queue: self.manual_queue.append(ident)
+        self.refresh_tasks()
+
+    def pause_task(self):
+        if not self.tasks.selection(): return
+        ident=self.tasks.selection()[0]; r=self.store.job(ident)
+        if ident==self.worker.active: self.stop()
+        elif r["state"]=="queued": self.store.transition(ident,"queued","paused","Paused by user")
+        self.refresh_tasks()
+
+    def cancel_task(self):
+        if not self.tasks.selection(): return
+        ident=self.tasks.selection()[0]; r=self.store.job(ident)
+        if r["state"] not in ("queued","paused","running","waiting"): return
+        if not messagebox.askyesno("Cancel task","Cancel the selected task? It will not run again.",parent=self.root): return
+        if ident==self.worker.active:
+            self.worker.stop(); self.worker.cancel_final=True
+        else: self.store.transition(ident,r["state"],"cancelled","Cancelled by user",r["result"])
+        self.refresh_tasks()
+
+    def _memory(self):
+        p=self.page_frame("Memory")
+        label(p,"Your saved knowledge",size=17,weight="bold").pack(anchor="w")
+        label(p,"Only facts you explicitly save are used as long-term memory. Stored locally.",color=MUTED,wraplength=620,justify="left").pack(anchor="w",pady=(4,12))
+        bar=frame(p); bar.pack(fill="x")
+        button(bar,"Add memory",self.add_memory,True).pack(side="left")
+        button(bar,"Forget selected",self.remove_memory).pack(side="left",padx=5)
+        self.memory_search=tk.StringVar()
+        search=ttk.Entry(bar,textvariable=self.memory_search,width=20); search.pack(side="right")
+        self.memory_search.trace_add("write",lambda *_:self.refresh_memory())
+        label(bar,"Search",color=MUTED).pack(side="right",padx=8)
+        self.memory_table=self._table(p,("text","created"),(430,130),("Fact","Saved"))
+        self.memory_detail=textbox(p,False,5); self.memory_detail.pack(fill="x",pady=(10,0))
+        self.memory_table.bind("<<TreeviewSelect>>",lambda _:self.memory_details())
+
+    def refresh_memory(self):
+        self.memory_rows={r["id"]:r for r in self.store.memories(self.memory_search.get(),limit=200)}
+        self._replace_rows(self.memory_table,[(i,(r["text"].replace("\n"," ")[:100],time.strftime("%b %d, %I:%M %p",time.localtime(r["created"])))) for i,r in self.memory_rows.items()])
+        self.memory_details()
+
+    def memory_details(self):
+        chosen=self.memory_table.selection()
+        text=self.memory_rows.get(chosen[0],{}).get("text","") if chosen else ""
+        self.memory_detail.configure(state="normal"); self.memory_detail.delete("1.0","end"); self.memory_detail.insert("1.0",text); self.memory_detail.configure(state="disabled")
+
+    def add_memory(self):
+        value=simpledialog.askstring("Save a fact","What should JARVIS remember?",parent=self.root)
+        if value:
+            try: self.store.remember(value); self.refresh_memory()
+            except ValueError as e: messagebox.showerror("Cannot save",str(e),parent=self.root)
+
+    def remove_memory(self):
+        if self.memory_table.selection() and messagebox.askyesno("Forget memory","Remove this saved fact?",parent=self.root):
+            self.store.forget(self.memory_table.selection()[0]); self.refresh_memory()
+
+    def _routines(self):
+        p=self.page_frame("Routines")
+        label(p,"Scheduled background tasks",size=17,weight="bold").pack(anchor="w")
+        label(p,"Routines create text drafts or plans at an interval while JARVIS is running. No external sends or computer changes.",color=MUTED,wraplength=610,justify="left").pack(anchor="w",pady=(4,12))
+        bar=frame(p); bar.pack(fill="x")
+        button(bar,"New routine",self.add_routine,True).pack(side="left")
+        button(bar,"Enable / pause",self.toggle_routine).pack(side="left",padx=5)
+        button(bar,"Remove",self.remove_routine).pack(side="left")
+        self.routine_table=self._table(p,("state","goal","interval","next"),(85,260,95,150),("Status","Routine","Interval","Next run"))
+        ttk.Checkbutton(p,text="Automatically run queued routine drafts",variable=self.autorun,command=lambda:self.store.set("autorun",self.autorun.get())).pack(anchor="w",pady=10)
+        label(p,"Missed intervals are coalesced into one draft. Queued jobs are paused after restart.",color=MUTED,wraplength=600,justify="left").pack(anchor="w")
+
+    def add_routine(self):
+        goal=simpledialog.askstring("New routine","What should JARVIS draft or plan?",parent=self.root)
+        if not goal: return
+        minutes=simpledialog.askinteger("Interval","Repeat every how many minutes?",minvalue=1,maxvalue=525600,initialvalue=60,parent=self.root)
+        if minutes:
+            try: self.store.routine(goal,minutes*60); self.refresh_routines()
+            except ValueError as e: messagebox.showerror("Cannot add routine",str(e),parent=self.root)
+
+    def refresh_routines(self):
+        self._replace_rows(self.routine_table,[(r["id"],("Enabled" if r["enabled"] else "Paused",r["goal"].replace("\n"," ")[:80],str(r["interval"]//60)+" min",time.strftime("%b %d, %I:%M %p",time.localtime(r["next"])))) for r in self.store.routines()])
+
+    def toggle_routine(self):
+        if self.routine_table.selection():
+            ident=self.routine_table.selection()[0]; r=next(r for r in self.store.routines() if r["id"]==ident)
+            self.store.enable_routine(ident,not r["enabled"]); self.refresh_routines()
+
+    def remove_routine(self):
+        if self.routine_table.selection() and messagebox.askyesno("Remove routine","Remove the schedule? Existing task history will remain.",parent=self.root):
+            self.store.remove_routine(self.routine_table.selection()[0]); self.refresh_routines()
+
+    def _settings(self):
+        p=self.page_frame("Settings")
+        p.grid_columnconfigure(0,weight=1)
+        shell=frame(p); shell.pack(fill="both",expand=True)
+        canvas=tk.Canvas(shell,bg=BG,highlightthickness=0); canvas.pack(side="left",fill="both",expand=True)
+        scroll=ttk.Scrollbar(shell,orient="vertical",command=canvas.yview); scroll.pack(side="right",fill="y")
+        canvas.configure(yscrollcommand=scroll.set)
+        c=frame(canvas); slot=canvas.create_window((0,0),window=c,anchor="nw")
+        c.bind("<Configure>",lambda _:canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>",lambda e:canvas.itemconfigure(slot,width=e.width))
+        def wheel(e):
+            if self.page=="Settings": canvas.yview_scroll(-int(e.delta/120),"units")
+        self.root.bind_all("<MouseWheel>",wheel,add="+")
+        label(c,"Local intelligence",size=16,weight="bold").pack(anchor="w",pady=(0,8))
+        row=frame(c); row.pack(fill="x")
+        label(row,"Text model",width=13,anchor="w").pack(side="left")
+        self.model_entry=tk.StringVar(value=self.store.get("model","qwen3:4b"))
+        self.model_list=[]
+        self.model_combo=ttk.Combobox(row,textvariable=self.model_entry,width=24)
+        self.model_combo.pack(side="left",fill="x",expand=True)
+        button(row,"Save / check",self.save_models,True).pack(side="left",padx=(8,0))
+        row=frame(c); row.pack(fill="x",pady=8)
+        label(row,"Vision model",width=13,anchor="w").pack(side="left")
+        self.vision_entry=tk.StringVar(value=self.store.get("vision_model","qwen3-vl:4b-instruct"))
+        ttk.Entry(row,textvariable=self.vision_entry).pack(side="left",expand=True,fill="x")
+        self.model_detail=label(c,"Ollama status pending",color=CYAN,wraplength=600,justify="left")
+        self.model_detail.pack(anchor="w",pady=5)
+        label(c,"Ollama connects only at 127.0.0.1. Install or start Ollama separately; no cloud provider or API key is required.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(0,12))
+        ttk.Separator(c).pack(fill="x",pady=5)
+        label(c,"Startup and voice",size=16,weight="bold").pack(anchor="w",pady=8)
+        self.startup=tk.BooleanVar(value=startup_enabled())
+        ttk.Checkbutton(c,text="Start JARVIS when I sign in to Windows",variable=self.startup,command=self.toggle_startup).pack(anchor="w")
+        for text,var,key in [
+            ("Continue running when I close the window",self.background,"background"),
+            ("Read completed answers aloud",self.voice,"voice"),
+            ("Animate the activity indicator",self.motion,"motion")]:
+            ttk.Checkbutton(c,text=text,variable=var,command=lambda k=key,v=var:self.store.set(k,v.get())).pack(anchor="w")
+        label(c,"Use Talk in Command center for push-to-talk. Speech needs a Windows speech language and microphone.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(5,12))
+        ttk.Separator(c).pack(fill="x",pady=5)
+        label(c,"Quiet screen context",size=16,weight="bold").pack(anchor="w",pady=8)
+        ttk.Checkbutton(c,text="Opt in to active-window title awareness (every 3 seconds)",variable=self.monitor,command=self.toggle_monitor).pack(anchor="w")
+        label(c,"No recording, screenshots, routine speech, or activity messages. Attach a recent title manually to use it in chat; replies are saved locally. Sensitive title and app matches are excluded.",color=MUTED,wraplength=585,justify="left").pack(anchor="w",pady=5)
+        label(c,"Additional app names or title words to exclude (comma-separated)",color=MUTED,wraplength=580,justify="left").pack(anchor="w")
+        row=frame(c); row.pack(fill="x",pady=(4,8))
+        self.exclusions=tk.StringVar(value=", ".join(self.store.get("exclusions",[])))
+        ttk.Entry(row,textvariable=self.exclusions).pack(side="left",fill="x",expand=True)
+        button(row,"Save",self.save_exclusions).pack(side="left",padx=(6,0))
+        ttk.Separator(c).pack(fill="x",pady=5)
+        label(c,"Diagnostics",size=16,weight="bold").pack(anchor="w",pady=8)
+        label(c,"Version "+__version__+" · independent desktop runtime\nData and startup log: "+str(self.store.root),color=MUTED,wraplength=580,justify="left").pack(anchor="w")
+        row=frame(c); row.pack(fill="x",pady=12)
+        button(row,"Open data folder",self.open_data).pack(side="left")
+        button(row,"Quit JARVIS",self.quit).pack(side="right")
+        label(c,"Manual updates only. No signed update feed is configured.",color=MUTED,size=9).pack(anchor="w",pady=(0,8))
+
+    def save_models(self):
+        try:
+            text=self.model_entry.get().strip(); vision=self.vision_entry.get().strip()
+            Ollama(text); Ollama(vision)
+            self.store.set("model",text); self.store.set("vision_model",vision)
+            self.probe_models()
+        except Exception as e: messagebox.showerror("Invalid model",str(e),parent=self.root)
+
+    def toggle_startup(self):
+        try: set_startup(self.startup.get())
+        except OSError as e:
+            self.startup.set(startup_enabled())
+            messagebox.showerror("Startup setting",str(e),parent=self.root)
+
+    def toggle_monitor(self):
+        self.store.set("screen",self.monitor.get())
+        self.screen=None; self.screen_generation+=1; self.clear_attachment()
+        self.screen_var.set("Screen context on · quiet" if self.monitor.get() else "Screen context off")
+
+    def save_exclusions(self):
+        terms=[s.strip()[:100] for s in self.exclusions.get().split(",") if s.strip()][:50]
+        self.store.set("exclusions",terms)
+        self.screen_generation+=1; self.screen=None; self.clear_attachment()
+
+    def open_data(self):
+        if os.name=="nt": os.startfile(str(self.store.root))
+        else: messagebox.showinfo("Data folder",str(self.store.root),parent=self.root)
+
+    def hide(self):
+        if self.background.get() and self.tray.ready: self.root.withdraw()
+        else: self.root.iconify()
+
+    def close_window(self):
+        if self.background.get(): self.hide()
+        else: self.quit()
+
+    def restore(self):
+        self.root.deiconify(); self.root.lift(); self.root.focus_force()
+
+    def quit(self):
+        if self.worker.active and not messagebox.askyesno("Quit JARVIS","Pause the current task and quit?",parent=self.root): return
+        self.shutdown()
+
+    def shutdown(self):
+        if self.closed: return
+        self.closed=True
+        if self.worker.active:
+            self.worker.stop()
+            r=self.store.job(self.worker.active)
+            self.store.transition(r["id"],"running","paused","Application exited",r["result"])
+        self.tray.stop()
+        self.store.close()
+        self.root.destroy()

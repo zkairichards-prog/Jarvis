@@ -24,7 +24,7 @@ class CoreTests(unittest.TestCase):
             s.forget(i); self.assertEqual(s.memories("blue"),[]); s.close()
     def test_routine_dedup(self):
         with tempfile.TemporaryDirectory() as d:
-            s=Store(d); i=s.routine("draft",60,now=100); s.enable_routine(i,True)
+            s=Store(d); i=s.routine("draft",60,now=100); s.enable_routine(i,True,now=100)
             self.assertEqual(len(s.due(160)),1); self.assertEqual(s.due(160),[]); s.close()
     def test_files(self):
         with tempfile.TemporaryDirectory() as d:

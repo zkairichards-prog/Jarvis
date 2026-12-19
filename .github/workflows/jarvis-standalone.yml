@@ -18,7 +18,12 @@ jobs:
         with:
           python-version: '3.12'
           architecture: x64
-      - name: Test independent runtime
+      - name: Install build dependencies
+        working-directory: standalone
+        run: |
+          python -m pip install -r requirements-build.txt
+          if ($LASTEXITCODE) { throw 'Build dependencies failed' }
+      - name: Test independent runtime and actual desktop widgets
         working-directory: standalone
         run: |
           $env:PYTHONPATH = (Get-Location).Path
@@ -26,6 +31,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Tests failed' }
           python main.py --smoke
           if ($LASTEXITCODE) { throw 'Smoke failed' }
+          python main.py --ui-smoke "$PWD\source-ui.json"
+          if ($LASTEXITCODE -or !(Test-Path source-ui.json)) { throw 'Source desktop UI failed' }
       - name: Install NSIS
         run: |
           choco install nsis --yes --no-progress
@@ -33,13 +40,13 @@ jobs:
       - name: Package independent application
         working-directory: standalone
         run: |
-          python -m pip install -r requirements-build.txt
-          if ($LASTEXITCODE) { throw 'Build dependencies failed' }
-          python -m PyInstaller --noconfirm --clean --windowed --name JARVIS main.py
+          python build_assets.py
+          if ($LASTEXITCODE) { throw 'Asset build failed' }
+          python -m PyInstaller --noconfirm --clean --windowed --name JARVIS --icon build_assets/jarvis.ico --hidden-import pystray._win32 --add-data "build_assets/licenses;licenses" main.py
           if ($LASTEXITCODE) { throw 'PyInstaller failed' }
           & 'C:\Program Files (x86)\NSIS\makensis.exe' installer/jarvis.nsi
           if ($LASTEXITCODE) { throw 'NSIS failed' }
-      - name: Verify clean install and uninstall
+      - name: Verify installation, actual visible window, shortcuts and uninstall
         working-directory: standalone
         run: |
           if (Get-Process -Name 'roamies*' -ErrorAction SilentlyContinue) { throw 'Unexpected upstream process' }
@@ -48,19 +55,45 @@ jobs:
           $dir=Join-Path $env:LOCALAPPDATA 'Programs\JARVIS'
           $exe=Join-Path $dir 'JARVIS.exe'
           if (!(Test-Path $exe)) { throw 'Executable missing' }
-          & $exe --smoke
-          # Windowed executables require an explicit wait.
+          $desktop=Join-Path ([Environment]::GetFolderPath('Desktop')) 'JARVIS.lnk'
+          $menu=Join-Path ([Environment]::GetFolderPath('Programs')) 'JARVIS\JARVIS.lnk'
+          $wsh=New-Object -ComObject WScript.Shell
+          foreach ($link in @($desktop,$menu)) {
+            if (!(Test-Path $link) -or $wsh.CreateShortcut($link).TargetPath -ne $exe) { throw "Invalid shortcut: $link" }
+          }
           $p=Start-Process $exe -ArgumentList '--smoke' -Wait -PassThru
           if ($p.ExitCode) { throw 'Installed runtime smoke failed' }
-          $p=Start-Process $exe -PassThru
-          Start-Sleep -Seconds 5
-          if ($p.HasExited) { throw 'Desktop exited on launch' }
-          Stop-Process -Id $p.Id
+          $marker=Join-Path $PWD 'installed-ui.json'
+          $p=Start-Process $exe -ArgumentList ('--ui-smoke "'+$marker+'"') -Wait -PassThru
+          if ($p.ExitCode -or !(Test-Path $marker)) { throw 'Installed desktop UI failed' }
+          $report=Get-Content $marker -Raw | ConvertFrom-Json
+          if ($report.pages.Count -ne 5 -or !$report.queue -or !$report.privacy) { throw 'Invalid desktop report' }
+          $ready=Join-Path $PWD 'ready.json'
+          $p=Start-Process $exe -ArgumentList ('--startup --ready-file "'+$ready+'"') -PassThru
+          $sw=[Diagnostics.Stopwatch]::StartNew()
+          try {
+            while (!(Test-Path $ready) -and !$p.HasExited -and $sw.Elapsed.TotalSeconds -lt 25) { Start-Sleep -Milliseconds 100 }
+            if ($p.HasExited -or !(Test-Path $ready)) { throw 'Desktop did not initialize' }
+            $r=Get-Content $ready -Raw | ConvertFrom-Json
+            if (!$r.visible -or $r.version -ne '1.1.0') { throw 'Visible window or version check failed' }
+            $p.Refresh()
+            "Installed window initialized in $($sw.ElapsedMilliseconds) ms on hosted runner" | Tee-Object -FilePath startup-time.txt
+            $dup=Start-Process $exe -Wait -PassThru
+            if ($dup.ExitCode -or $p.HasExited) { throw 'Single-instance check failed' }
+            if (Get-Process -Name 'roamies*' -ErrorAction SilentlyContinue) { throw 'Unexpected upstream process' }
+          } finally {
+            if (!$p.HasExited) { Stop-Process -Id $p.Id; $p.WaitForExit() }
+          }
           $p=Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -or (Test-Path $exe)) { throw 'Uninstall failed' }
+          if ($p.ExitCode -or (Test-Path $exe) -or (Test-Path $desktop) -or (Test-Path $menu)) { throw 'Uninstall failed' }
           $setup='installer/JARVIS-Standalone-Setup.exe'
           (Get-AuthenticodeSignature $setup).Status | Set-Content installer/SIGNATURE.txt
           (Get-FileHash $setup -Algorithm SHA256).Hash | Set-Content installer/SHA256.txt
+      - name: Startup log on failure
+        if: failure()
+        run: |
+          $log=Join-Path $env:LOCALAPPDATA 'JARVIS\startup.log'
+          if (Test-Path $log) { Get-Content $log }
       - uses: actions/upload-artifact@v4
         with:
           name: JARVIS-Standalone-Windows-x64
@@ -68,3 +101,7 @@ jobs:
             standalone/installer/JARVIS-Standalone-Setup.exe
             standalone/installer/SHA256.txt
             standalone/installer/SIGNATURE.txt
+            standalone/installed-ui.json
+            standalone/installed-ui.png
+            standalone/ready.json
+            standalone/startup-time.txt
