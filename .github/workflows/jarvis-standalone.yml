@@ -26,6 +26,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'Tests failed' }
           python main.py --smoke
           if ($LASTEXITCODE) { throw 'Smoke failed' }
+      - name: Install NSIS
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
       - name: Package independent application
         working-directory: standalone
         run: |
