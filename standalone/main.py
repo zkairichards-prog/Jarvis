@@ -31,7 +31,9 @@ def ui_smoke(path):
         app=App(root,Store(d),tray_enabled=False,model_factory=Fixture,auto_tick=False)
         root.update()
         assert root.winfo_viewable()
-        assert root.winfo_width()>=880 and root.winfo_height()>=610
+        assert root.winfo_width()>=800 and root.winfo_height()>=560
+        assert app.input.winfo_rooty()+app.input.winfo_height()<root.winfo_rooty()+root.winfo_height()
+        assert root.winfo_rooty()+root.winfo_height()<=root.winfo_screenheight()
         for page in app.pages:
             app.nav_buttons[page].invoke(); root.update()
             assert app.page==page

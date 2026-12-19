@@ -12,7 +12,8 @@ needed. The earlier implementation remains untouched and separately licensed.
    into Windows**. The installer creates desktop and Start menu shortcuts.
 3. Launch JARVIS. In **Settings** select a local Ollama text model (default
    qwen3:4b). Ollama is separate; it must be installed and running. No API key
-   is needed for local inference. Model availability is probed asynchronously.
+   is needed for local inference. Ctrl+Alt+J opens JARVIS and Ctrl+Alt+X pauses
+   the active job when both global shortcuts are available. Model availability is probed asynchronously.
 4. In **Command** type a request or press Talk, review recognized text and
    submit. Responses stream. You can attach a chosen text file or image.
    Image input uses the chosen vision model (default qwen3-vl:4b-instruct);

@@ -43,7 +43,7 @@ def style(root):
                 bordercolor=BORDER,rowheight=34,font=(FONT,10))
     s.configure("Treeview.Heading",background=PANEL,foreground=MUTED,font=(FONT,10,"bold"),padding=6)
     s.map("Treeview",background=[("selected","#244C65")],foreground=[("selected",TEXT)])
-    s.configure("Vertical.TScrollbar",background=PANEL,troughcolor=FIELD,bordercolor=FIELD)
+    s.configure("Vertical.TScrollbar",background=BORDER,troughcolor=FIELD,bordercolor=FIELD,arrowcolor=MUTED,lightcolor=BORDER,darkcolor=BORDER)
     return s
 
 def frame(parent,bg=BG,**kwargs):
@@ -67,21 +67,21 @@ def textbox(parent,editable=True,height=8,**kwargs):
 class CoreDisplay(tk.Canvas):
     """A small animated system-status indicator, with reduced-motion support."""
     def __init__(self,parent):
-        super().__init__(parent,width=160,height=160,bg=PANEL,highlightthickness=0)
+        super().__init__(parent,width=148,height=148,bg=PANEL,highlightthickness=0)
         self.active=False; self.angle=0; self.motion=True
         self.draw(); self.after(120,self.animate)
     def draw(self):
         self.delete("all")
-        x=y=80
+        x=y=74
         for r,color in [(65,BORDER),(55,"#284C63"),(45,"#2B6982"),(34,CYAN if self.active else "#487B98")]:
             self.create_oval(x-r,y-r,x+r,y+r,outline=color,width=1)
         for i in range(24):
             a=2*pi*i/24
             self.create_line(x+cos(a)*59,y+sin(a)*59,x+cos(a)*65,y+sin(a)*65,fill=BLUE if i%3==0 else BORDER,width=2)
-        self.create_arc(16,16,144,144,start=self.angle,extent=65,style="arc",outline=CYAN,width=3)
-        self.create_arc(25,25,135,135,start=180-self.angle,extent=65,style="arc",outline="#4A89B2",width=2)
-        self.create_oval(64,64,96,96,fill="#173F55",outline=CYAN,width=2)
-        self.create_text(80,80,text="J",font=(FONT,19,"bold"),fill=TEXT)
+        self.create_arc(10,10,138,138,start=self.angle,extent=65,style="arc",outline=CYAN,width=3)
+        self.create_arc(19,19,129,129,start=180-self.angle,extent=65,style="arc",outline="#4A89B2",width=2)
+        self.create_oval(58,58,90,90,fill="#173F55",outline=CYAN,width=2)
+        self.create_text(74,74,text="J",font=(FONT,19,"bold"),fill=TEXT)
     def animate(self):
         if not self.winfo_exists(): return
         if self.motion and self.active:

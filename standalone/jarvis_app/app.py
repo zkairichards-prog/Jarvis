@@ -12,7 +12,8 @@ from .appearance import BG,SIDE,PANEL,FIELD,BORDER,TEXT,MUTED,CYAN,GREEN,WARN,RE
 from .commands import parse_command,list_workspace
 from .desktop import foreground_context,speak,listen,launch_app,APPS
 from .engine import Worker
-from .lifecycle import data_root,startup_enabled,set_startup
+from .lifecycle import data_root,startup_enabled,set_startup,window_geometry
+from .hotkeys import Hotkeys
 from .model import Ollama
 from .store import Store
 from .tray import Tray
@@ -22,7 +23,8 @@ class App:
     def __init__(self, root, store=None, tray_enabled=True, model_factory=None, auto_tick=True):
         self.root=root
         root.title("JARVIS — Command Center")
-        root.geometry("1120x740"); root.minsize(880,610)
+        w,h,x,y=window_geometry(root)
+        root.geometry(f"{w}x{h}+{x}+{y}"); root.minsize(min(w,820),min(h,560))
         style(root)
         self.store=store or Store(data_root())
         self.events=queue.Queue(); self.closed=False
@@ -36,9 +38,10 @@ class App:
         self.screen=None; self.screen_generation=0; self.screen_at=0; self.screen_refreshing=False
         self.history=[]; self.manual_queue=[]; self.current_result=""; self.last_checkpoint=0
         self.current_chat=None; self.dictating=False; self.speaking=False
-        self.model_status="Ollama · checking"; self.probing=False
+        self.model_status="Ollama · checking"; self.probing=False; self.model_generation=0
         self.pending_context=""; self.pending_image=None; self.pending_name=None; self.pending_model=None
-        self.page=""; self.pages={}; self.nav_buttons={}; self.tray=Tray(self.events.put)
+        self.page=""; self.pages={}; self.nav_buttons={}; self.tray=Tray(self.events.put); self.hotkeys=Hotkeys(self.events.put)
+        self.hotkey_status=tk.StringVar(value="Global shortcuts unavailable")
         self.last_error=None; self.focus_active=False
         self.status_var=tk.StringVar(value="Idle")
         self.screen_var=tk.StringVar(value="Screen context off")
@@ -49,7 +52,8 @@ class App:
         root.bind("<Control-Return>",lambda _:self.submit())
         root.bind("<Control-Shift-X>",lambda _:self.stop())
         root.report_callback_exception=self.callback_error
-        if tray_enabled and os.name=="nt": self.tray.start()
+        if tray_enabled and os.name=="nt":
+            self.tray.start(); self.hotkeys.start()
         if auto_tick:
             root.after(80,self.poll); root.after(100,self.tick); root.after(200,self.probe_models)
         logging.info("Command center initialized, version %s",__version__)
@@ -61,20 +65,20 @@ class App:
 
     def _layout(self):
         self.root.grid_columnconfigure(1,weight=1); self.root.grid_rowconfigure(0,weight=1)
-        sidebar=frame(self.root,SIDE,width=218)
+        sidebar=frame(self.root,SIDE,width=208)
         sidebar.grid(row=0,column=0,sticky="ns"); sidebar.grid_propagate(False)
-        brand=frame(sidebar,SIDE); brand.pack(fill="x",padx=20,pady=(28,8))
+        brand=frame(sidebar,SIDE); brand.pack(fill="x",padx=20,pady=(22,5))
         label(brand,"J A R V I S",SIDE,CYAN,20,"bold").pack(anchor="w")
         label(brand,"PERSONAL OPERATING ASSISTANT",SIDE,MUTED,8).pack(anchor="w",pady=(5,0))
-        nav=frame(sidebar,SIDE); nav.pack(fill="x",padx=12,pady=25)
+        nav=frame(sidebar,SIDE); nav.pack(fill="x",padx=12,pady=18)
         for name,desc in [("Command","Chat and tools"),("Tasks","Background work"),("Memory","Saved knowledge"),("Routines","Scheduled jobs"),("Settings","Models and privacy")]:
             b=tk.Button(nav,text=name+"\n"+desc,justify="left",anchor="w",bg=SIDE,fg=MUTED,
                         activebackground=PANEL,activeforeground=TEXT,relief="flat",bd=0,
-                        font=(FONT,11),padx=15,pady=11,command=lambda n=name:self.show(n))
+                        font=(FONT,11),padx=15,pady=9,command=lambda n=name:self.show(n))
             b.pack(fill="x",pady=2); self.nav_buttons[name]=b
         lower=frame(sidebar,SIDE); lower.pack(side="bottom",fill="x",padx=15,pady=18)
         label(lower,"LOCAL SESSION",SIDE,MUTED,9,"bold").pack(anchor="w")
-        tk.Label(lower,textvariable=self.model_var,bg=SIDE,fg=CYAN,font=(FONT,9),wraplength=185,justify="left").pack(anchor="w",pady=6)
+        tk.Label(lower,textvariable=self.model_var,bg=SIDE,fg=CYAN,font=(FONT,9),wraplength=170,justify="left").pack(anchor="w",pady=6)
         label(lower,"Version "+__version__,SIDE,MUTED,9).pack(anchor="w")
         self.main=frame(self.root); self.main.grid(row=0,column=1,sticky="nsew")
         self.main.grid_rowconfigure(1,weight=1); self.main.grid_columnconfigure(0,weight=1)
@@ -110,8 +114,8 @@ class App:
         p.grid_columnconfigure(0,weight=1); p.grid_rowconfigure(1,weight=1)
         hero=frame(p,PANEL,highlightbackground=BORDER,highlightthickness=1)
         hero.grid(row=0,column=0,sticky="ew",pady=(0,12))
-        self.core=CoreDisplay(hero); self.core.pack(side="left",padx=4,pady=4)
-        copy=frame(hero,PANEL); copy.pack(side="left",fill="both",expand=True,padx=(5,15),pady=17)
+        self.core=CoreDisplay(hero); self.core.pack(side="left",padx=4,pady=0)
+        copy=frame(hero,PANEL); copy.pack(side="left",fill="both",expand=True,padx=(5,15),pady=10)
         label(copy,"YOUR DESKTOP ASSISTANT",PANEL,CYAN,9,"bold").pack(anchor="w")
         label(copy,"Ready when you are.",PANEL,TEXT,21,"bold").pack(anchor="w",pady=(7,4))
         label(copy,"Ask a question, delegate a draft, or use a local tool.",PANEL,MUTED,10,wraplength=510,justify="left").pack(anchor="w")
@@ -134,7 +138,7 @@ class App:
         self.attachment=tk.StringVar(value="No attached context")
         tk.Label(compose,textvariable=self.attachment,bg=BG,fg=MUTED,font=(FONT,9)).grid(row=0,column=0,sticky="w")
         button(compose,"Clear",self.clear_attachment).grid(row=0,column=1,sticky="e",pady=(0,5))
-        self.input=textbox(compose,True,3); self.input.grid(row=1,column=0,columnspan=2,sticky="ew")
+        self.input=textbox(compose,True,2); self.input.grid(row=1,column=0,columnspan=2,sticky="ew")
         self.input.bind("<Return>",self.on_enter)
         bar=frame(compose); bar.grid(row=2,column=0,columnspan=2,sticky="ew",pady=(8,0))
         button(bar,"Talk",self.talk).pack(side="left")
@@ -236,14 +240,19 @@ class App:
         elif kind=="spoken": self.speaking=False
         elif kind=="models":
             self.probing=False
+            if event[4]!=self.model_generation:
+                self.probe_models(); return
             self.model_list=event[1]; self.model_combo.configure(values=self.model_list)
-            self.model_var.set(event[2]); self.model_detail.configure(text=event[2])
+            self.model_var.set(event[2]); self.model_detail.configure(text=event[2]+"\n"+event[3])
         elif kind=="screen":
             self.screen_refreshing=False
             if self.monitor.get() and event[2]==self.screen_generation:
                 state,value=event[1]
                 if state=="ok": self.screen=value; self.screen_at=time.monotonic()
-                elif state!="self" or time.monotonic()-self.screen_at>12: self.screen=None
+                elif state!="self" or time.monotonic()-self.screen_at>12:
+                    self.screen=None
+                    if self.pending_context.startswith("Recent active window title: "): self.clear_attachment()
+        elif kind=="hotkeys": self.hotkey_status.set("Ctrl+Alt+J opens JARVIS · Ctrl+Alt+X stops a job" if event[1] else "One or more global shortcuts are already in use.")
         elif kind=="restore": self.restore()
         elif kind=="stop": self.stop()
         elif kind=="quit": self.quit()
@@ -279,16 +288,25 @@ class App:
     def probe_models(self):
         if self.probing: return
         model=self.store.get("model","qwen3:4b")
+        vision=self.store.get("vision_model","qwen3-vl:4b-instruct")
+        generation=self.model_generation
         self.probing=True; self.model_var.set("Checking local Ollama…")
         def run():
+            from concurrent.futures import ThreadPoolExecutor
+            def check(name,cap):
+                try:
+                    caps=Ollama(name).capabilities()
+                    return ("Ready · "+name) if cap in caps else ("Unsupported "+cap+" · "+name)
+                except Exception as e: return str(e)
             try:
-                adapter=Ollama(model)
-                models=adapter.models()
-                caps=adapter.capabilities()
-                text=("Ready · "+model) if "completion" in caps else "Selected model lacks text support"
-                if "vision" in caps: text+=" · vision"
-                self.events.put(("models",models,text))
-            except Exception as e: self.events.put(("models",[],str(e)))
+                models=Ollama(model).models()
+            except Exception as e:
+                self.events.put(("models",[],str(e),"Vision not checked",generation)); return
+            # Read-only capability probes run concurrently, never inference.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                a=pool.submit(check,model,"completion")
+                b=pool.submit(check,vision,"vision")
+                self.events.put(("models",models,a.result(),"Vision: "+b.result(),generation))
         threading.Thread(target=run,daemon=True).start()
 
     def talk(self):
@@ -560,6 +578,7 @@ class App:
             ("Read completed answers aloud",self.voice,"voice"),
             ("Animate the activity indicator",self.motion,"motion")]:
             ttk.Checkbutton(c,text=text,variable=var,command=lambda k=key,v=var:self.store.set(k,v.get())).pack(anchor="w")
+        tk.Label(c,textvariable=self.hotkey_status,bg=BG,fg=CYAN,font=(FONT,9),wraplength=580,justify="left").pack(anchor="w",pady=4)
         label(c,"Use Talk in Command center for push-to-talk. Speech needs a Windows speech language and microphone.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(5,12))
         ttk.Separator(c).pack(fill="x",pady=5)
         label(c,"Quiet screen context",size=16,weight="bold").pack(anchor="w",pady=8)
@@ -583,7 +602,7 @@ class App:
             text=self.model_entry.get().strip(); vision=self.vision_entry.get().strip()
             Ollama(text); Ollama(vision)
             self.store.set("model",text); self.store.set("vision_model",vision)
-            self.probe_models()
+            self.model_generation+=1; self.probe_models()
         except Exception as e: messagebox.showerror("Invalid model",str(e),parent=self.root)
 
     def toggle_startup(self):
@@ -628,6 +647,6 @@ class App:
             self.worker.stop()
             r=self.store.job(self.worker.active)
             self.store.transition(r["id"],"running","paused","Application exited",r["result"])
-        self.tray.stop()
+        self.tray.stop(); self.hotkeys.stop()
         self.store.close()
         self.root.destroy()

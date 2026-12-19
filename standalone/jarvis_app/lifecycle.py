@@ -96,3 +96,21 @@ def focus_existing():
         user.SetForegroundWindow(hwnd)
         return True
     return False
+
+def window_geometry(root):
+    """Fit the initial window to the usable work area, not over the taskbar."""
+    width,height=root.winfo_screenwidth(),root.winfo_screenheight()
+    left,top=0,0
+    if os.name=="nt":
+        import ctypes
+        from ctypes import wintypes
+        area=wintypes.RECT()
+        user=ctypes.windll.user32
+        if user.SystemParametersInfoW(0x30,0,ctypes.byref(area),0):
+            left,top=area.left,area.top
+            width,height=area.right-area.left,area.bottom-area.top
+    w=min(1120,max(800,width-36))
+    h=min(740,max(560,height-64))
+    x=left+max(0,(width-w)//2)
+    y=top+max(0,(height-h)//2)
+    return w,h,x,y
