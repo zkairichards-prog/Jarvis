@@ -361,22 +361,35 @@ class App:
     def review_proposals(self,actions,job):
         for key,p in actions.proposals.items():
             win=tk.Toplevel(self.root); win.title("Review proposed file")
-            label(win,"Create new file: "+p["path"],size=14,weight="bold").pack(anchor="w",padx=12,pady=8)
+            label(win,("Review edit: " if p.get("kind")=="edit" else "Create new file: ")+p["path"],size=14,weight="bold").pack(anchor="w",padx=12,pady=8)
             t=textbox(win,False,12); t.pack(fill="both",expand=True,padx=12)
-            t.configure(state="normal"); t.insert("1.0",p["text"]); t.configure(state="disabled")
+            t.configure(state="normal"); t.insert("1.0",actions.diff(key) if p.get("kind")=="edit" else p["text"]); t.configure(state="disabled")
+            from .checks import proposal_check
+            check=proposal_check(p)
+            label(win,"Static check · "+check["check"]+" · "+str(check["ok"]),color=MUTED).pack(anchor="w",padx=12,pady=4)
             def approve(k=key,w=win,p=p):
-                if not messagebox.askyesno("Confirm file creation","Create this exact file in the selected project folder?",parent=w): return
+                if not messagebox.askyesno("Confirm file action","Apply this exact reviewed change in the selected project folder?",parent=w): return
                 try:
                     self.store.intent(k,job,"Create "+p["path"])
                     try:
-                        actions.apply(k,approved=True)
+                        if p.get("kind")=="edit": actions.apply_edit(k,approved=True)
+                        else: actions.apply(k,approved=True)
                     except Exception:
                         self.store.resolve(k,False); raise
                     self.store.resolve(k,True)
-                    self.append("Created and verified "+p["path"]+".\n","system")
+                    self.append("Applied and verified "+p["path"]+".\n","system")
+                    if p.get("kind")=="edit":
+                        def undo():
+                            if messagebox.askyesno("Restore original","Restore the original file?",parent=self.root):
+                                try: actions.rollback(k,approved=True); self.append("Original restored.\n","system")
+                                except Exception as e: messagebox.showerror("Restore stopped",str(e),parent=self.root)
+                        recovery=tk.Toplevel(self.root); recovery.title("Edit applied")
+                        label(recovery,"Verified · "+p["path"]).pack(padx=15,pady=10)
+                        button(recovery,"Restore original",lambda:(undo(),recovery.destroy())).pack(padx=15,pady=8)
+                        button(recovery,"Close",recovery.destroy).pack(pady=8)
                 except Exception as e: messagebox.showerror("File action stopped",str(e),parent=w)
                 w.destroy()
-            button(win,"Approve creation",approve,True).pack(side="left",padx=12,pady=10)
+            button(win,"Approve change",approve,True).pack(side="left",padx=12,pady=10)
             button(win,"Dismiss",win.destroy).pack(side="right",padx=12,pady=10)
 
     def run_next(self):

@@ -67,7 +67,7 @@ class Workspace:
         text=data.decode("utf-8-sig")
         # Avoid passing obvious key/token assignments to the model.
         lines=["[redacted]" if any(s in line.casefold() for s in SECRET) else line for line in text.splitlines()]
-        return "\n".join(lines)[:3000]
+        return "\n".join(lines)[:12000]
 
     def search(self,query):
         if not isinstance(query,str) or not query.strip() or len(query)>100: raise ValueError("Use a short literal search term.")
