@@ -255,6 +255,11 @@ class App:
             if self.worker.active==event[1]:
                 self.store.progress(event[1],event[2]); self.store.event(event[1],"progress",event[2]); self.status_var.set(event[2])
                 if self.page=="Tasks": self.refresh_tasks()
+        elif kind=="verification":
+            _,win,out,result=event
+            if win.winfo_exists():
+                out.configure(state="normal"); out.insert("end",str(result.get("output",""))+
+                    "\nVerified: "+str(result.get("verified",False))); out.configure(state="disabled")
         elif kind=="proposals":
             if self.worker.active==event[1]:
                 self.root.after(250,lambda a=event[2],j=event[1]:self.review_proposals(a,j))
@@ -389,6 +394,22 @@ class App:
                         button(recovery,"Close",recovery.destroy).pack(pady=8)
                 except Exception as e: messagebox.showerror("File action stopped",str(e),parent=w)
                 w.destroy()
+            if p.get("kind")=="edit":
+                def verify(a=actions,k=key,w=win):
+                    if not messagebox.askyesno("Run project tests?",
+                        "Run Python unittest discovery on a temporary copy with this proposed edit? "
+                        "Tests can execute project code with your Windows permissions. Only continue for trusted projects.",parent=w): return
+                    from .verification import run_tests
+                    cancel=threading.Event()
+                    status_win=tk.Toplevel(w); status_win.title("Project verification")
+                    out=textbox(status_win,False,12); out.pack(fill="both",expand=True)
+                    button(status_win,"Cancel",cancel.set).pack(pady=6)
+                    def run():
+                        try: result=run_tests(a.workspace.root,True,cancel,overlay={a.proposals[k]["path"]:a.proposals[k]["text"]})
+                        except Exception as e: result={"verified":False,"output":str(e)}
+                        self.events.put(("verification",status_win,out,result))
+                    threading.Thread(target=run,daemon=True).start()
+                button(win,"Test proposed edit",verify).pack(side="left",padx=4)
             button(win,"Approve change",approve,True).pack(side="left",padx=12,pady=10)
             button(win,"Dismiss",win.destroy).pack(side="right",padx=12,pady=10)
 

@@ -68,9 +68,10 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(inv.call_count,2)
     def test_round_limit_and_cancellation(self):
         s=ToolSession()
-        fixture=ToolFixture([{"tool_calls":[call("calculate",expression="2+2")]}]*4)
+        from jarvis_app.agent import MAX_ROUNDS
+        fixture=ToolFixture([{"tool_calls":[call("calculate",expression="2+2")]}]*MAX_ROUNDS)
         self.assertEqual("".join(run_agent(fixture,messages(),threading.Event(),s,lambda _:None)),"Bounded summary")
-        self.assertEqual(s.calls,4)
+        self.assertEqual(s.calls,MAX_ROUNDS)
         c=threading.Event(); c.set()
         self.assertEqual(s.execute_batch([call("calculate",expression="2+2")],c),[])
     def test_tool_response_wire(self):

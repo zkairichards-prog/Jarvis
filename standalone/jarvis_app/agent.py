@@ -11,8 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from .workspace import Workspace
 from .recovery import classify,hint,read_with_retry
 
-MAX_ROUNDS=4
-MAX_CALLS=8
+MAX_ROUNDS=8
+MAX_CALLS=16
 MAX_BATCH=3
 MAX_RESULT=3500
 
