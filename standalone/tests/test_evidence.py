@@ -24,7 +24,7 @@ class OverlayTests(unittest.TestCase):
     def test_combined_preview_and_conflicts(self):
         from jarvis_app.actions import DraftActions
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as d:
-            root=Path(d); (root/"a.py").write_text("a=1\n"); (root/"b.py").write_text("b=1\n")
+            root=Path(d); (root/"a.py").write_bytes(b"a=1\n"); (root/"b.py").write_bytes(b"b=1\n")
             a=DraftActions(Workspace(root))
             a.propose_edit("a.py","1","2"); a.propose_edit("b.py","1","3")
             self.assertEqual(a.preview_overlay(),{"a.py":"a=2\n","b.py":"b=3\n"})
