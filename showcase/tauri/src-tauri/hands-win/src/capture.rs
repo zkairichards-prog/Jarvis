@@ -86,7 +86,7 @@ fn crop(s: &Shot, x: usize, y: usize, w: usize, h: usize) -> Shot {
 
 /// A window's own pixels, as it draws them (even when it's covered), cut to its visible frame. Falls back to what's on
 /// screen there when the window draws nothing for PrintWindow (some GPU apps).
-pub fn grab_window(h: HWND) -> Option<(Shot, RECT)> {
+pub fn private_window(h: HWND) -> Option<(Shot, RECT)> {
     let (wr, fr) = (window_rect_px(h), frame_px(h));
     let full = with_bitmap(wr.right - wr.left, wr.bottom - wr.top, |mem| unsafe { PrintWindow(h, mem, PRINT_WINDOW_FLAGS(2)).as_bool() });
     if let Some(full) = full {
@@ -96,7 +96,37 @@ pub fn grab_window(h: HWND) -> Option<(Shot, RECT)> {
             return Some((s, fr));
         }
     }
-    grab_screen(fr).map(|s| (s, fr))
+    None
+}
+
+pub fn grab_window(h: HWND) -> Option<(Shot, RECT)> {
+    private_window(h).or_else(|| {
+        let fr = frame_px(h);
+        grab_screen(fr).map(|s| (s, fr))
+    })
+}
+
+/// Encode a window without writing pixels to disk or falling back to desktop capture.
+pub fn private_jpeg(h: HWND) -> Result<String, String> {
+    let (shot, _) = private_window(h).ok_or("Window cannot be captured privately")?;
+    let img = RgbaImage::from_raw(shot.w as u32, shot.h as u32, shot.rgba).ok_or("Invalid image")?;
+    let small = image::DynamicImage::ImageRgba8(img).thumbnail(768, 768).to_rgb8();
+    let mut jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut jpeg, 75).encode_image(&small).map_err(|e| e.to_string())?;
+    Ok(base64(&jpeg))
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for c in bytes.chunks(3) {
+        let n = ((c[0] as u32) << 16) | ((c.get(1).copied().unwrap_or(0) as u32) << 8) | c.get(2).copied().unwrap_or(0) as u32;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if c.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if c.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 /// A window's pixels and the area they cover in screen points, or the main display's when `win` is None.

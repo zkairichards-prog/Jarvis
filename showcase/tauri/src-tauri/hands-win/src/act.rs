@@ -290,7 +290,7 @@ impl Ctx {
         press_key("ctrl+a");
         type_text(text);
         ms(120);
-        (true, value(&e.el))
+        (true, value_limit(&e.el, text.chars().count().saturating_add(64).min(64_000)))
     }
 
     /// The field a form label names: one whose own label or help text matches, else the field nearest the visible
@@ -639,9 +639,9 @@ impl Ctx {
                 if let (Some(f), Some(before)) = (&focus_el, before) {
                     if !text.is_empty() && !password && editable {
                         ms(120);
-                        let now = value(&f.0);
-                        if now == before && !fold(&now).contains(&prefix(&fold(text), 40)) {
-                            return Err(format!("Step {n}: typed, but the text field still shows \"{}\", so I stopped before the next step. Use {{do:'fill', field, text}} instead, or the open tool for a web address or a site's search results page.", prefix(&now, 80)));
+                        let now = value_limit(&f.0, before.chars().count().saturating_add(text.chars().count()).saturating_add(64).min(64_000));
+                        if now == before || !text_matches(&now, text) {
+                            return Err(format!("Step {n}: the full text didn't appear in the field (it shows \"{}\"). I stopped before the next step. Use {{do:'fill', field, text}} instead, or the open tool for a web address or a site's search results page.", prefix(&now, 80)));
                         }
                     }
                 }
@@ -688,7 +688,7 @@ impl Ctx {
                     return Err(format!("Step {n}: the password field shows {} characters, not {}. Fill it again.", shows.chars().count(), text.chars().count()));
                 }
                 let plain = !e.password && FIELD_CTS.contains(&e.ct);
-                if plain && (!shows.is_empty() || !text.is_empty()) && !fold(&shows).contains(&prefix(&fold(text), 40)) {
+                if plain && (!shows.is_empty() || !text.is_empty()) && !text_matches(&shows, text) {
                     if shows.is_empty() && !e.editable() && e.ct != CT_DOCUMENT {
                         return Err(format!("Step {n}: \"{label}\" can't be typed in; it opens a picker. Use click_text on it, then on the month arrows (e.g. 'Next Month') and the day (its label reads like 'Choose Monday, November 16th, 2026')."));
                     }

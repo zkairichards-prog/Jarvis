@@ -1,3 +1,76 @@
+## JARVIS development branch
+
+This copy uses Roamies' Tauri desktop app and Node sidecar. New profiles start with the JARVIS persona. Open the panel's Home page to see active and recent background tasks, review approval requests, stop individual tasks, and open their output folders.
+
+**Emergency stop** cancels queued chat requests, requests cancellation of the current chat, stops background agents, and pauses scheduled jobs across restarts. Work already submitted to an external service can still finish. **Resume schedules** re-enables scheduled jobs and can run overdue jobs.
+
+On Windows, **Ctrl+Shift+F12** requests an emergency stop; on macOS, use **Control+Option+F12** (change either on the Shortcuts page). Background desktop access is a separate opt-in in Routines. It uses the real desktop session: app focus, pointer position, and typing can change, so keep it off when you need the computer undisturbed. Turning the option off revokes desktop tools from active agents. Separate browser tasks do not use the desktop pointer.
+
+On Windows, JARVIS starts at sign-in and stays available from the system tray. **Screen awareness** is on by default in this JARVIS build and can be paused in Abilities → Routines or from the tray menu. It samples accessible text about every 3 seconds, or every second when you choose that rate, and skips common sign-in, credential, and financial windows. Only the latest snapshot stays in memory; no screenshots or screen history are saved. By default, the snapshot is sent to your selected AI provider only with your next request. The separate **Analyze screen changes** switch is off by default; when enabled, a brief in-memory change summary (newly visible text and app or window-title changes) goes to the selected model for a tool-less check at most once every 30 seconds. It can report a clear task-state change or blocker but cannot operate the computer, and provider usage may apply. It pauses while Windows is locked or asleep; apps that do not expose accessible text may provide little or no context.
+
+Short, low-stakes chat can use the fast model for your selected provider when it is available. Routing uses a local text check, so it adds no model call; requests involving actions, research, code, sensitive topics, or images stay on the selected or specialized model. The user's selected model is restored after a fast turn.
+
+JARVIS chat and background-task sessions use a JARVIS-owned runtime interface. Memory, summaries and skill-learning checks now call the provider stream directly because they need no tools. The interactive chat/task loop still uses the inherited agent engine; provider catalogs and account sign-in also remain shared compatibility layers, so framework replacement is still in progress.
+
+Background tasks now receive error-specific recovery guidance, and JARVIS blocks repeating the same failed tool call. Agents should refresh the state, choose a different permitted method, and verify the result; permission blocks and human checks remain stop points.
+
+Before a desktop action based on a recent accessible screen read, JARVIS refreshes the same app and compares the window and visible controls or text. If the view changed substantially, it refuses that action and returns the current view so the agent can reread and choose a fresh target. It uses accessible UI text only for this check; screens with little accessible text may not be comparable.
+
+When you ask for a follow-up after a background task ends (for example, “when this finishes, email me”), JARVIS queues it on that task and starts a follow-up assistant turn when the task completes or fails. For independent email delivery, connect a mail service, set your own address in Abilities → Routines, and explicitly enable **Send completion emails to me automatically**. That opt-in only skips confirmation when a connected email tool exposes recipients and every detected To, CC, and BCC address is your saved address; other sends still ask. The address is kept in the OS-protected secret store. Windows administrator access and protected account actions still require Windows or service-level authorization.
+
+The Home page shows current system RAM use and JARVIS process memory. It keeps no resource history. Scheduled jobs wait while total memory use is above 92%, then retry on the next scheduler tick.
+
+### Automatic scheduled tasks
+
+Ask JARVIS to queue a background task now, schedule it for later, or run it on a recurring schedule. The app keeps due jobs on disk and runs them in order while JARVIS is open with a model configured and app actions enabled. The Routines panel shows overdue jobs as **Queued**. When all worker slots are busy, queued jobs wait for capacity. Emergency stop pauses dispatch until you resume schedules.
+
+For example, ask “Every weekday at 7 p.m., have a background agent find three official study resources for my AP Chemistry unit and summarize them with links.”
+
+### Background browser
+
+Background workers can open public HTML pages, follow numbered links, and continue reading long pages. Start with a request like “Ask a background agent to read this public page and summarize it.” Each worker uses a separate headless browser and closes it at the end of the task.
+
+Workers can use an installed Edge, Chrome, or Linux Chromium. To install the Playwright browser from a source checkout, run:
+
+```bash
+cd showcase/tauri/sidecar
+npm ci
+npx playwright-core install chromium --only-shell
+```
+
+Browser tools are for public pages. They use a fresh profile with JavaScript disabled, and support link navigation and reading. Account sign-in, form filling, and submissions are outside this browser mode. Pages that depend on JavaScript to display their content may appear empty.
+
+### Formative
+
+On Windows or macOS, ask JARVIS to open your Formative assignment in your regular browser. Sign in using your school's method and keep the assignment in front. JARVIS can read the page and request approval to fill a reviewed text answer or press the visible Submit button. These controls need app actions enabled and browser accessibility available. The background browser remains available for public research.
+
+### Local AI model
+
+The [JARVIS model workspace](model/README.md) contains a Windows Ollama setup, a LoRA training pipeline, a multimodal benchmark, and a gated model release command.
+
+### Safe code improvements
+
+For source-code changes, give JARVIS the path to a **clean Git checkout inside your user folder** and describe the change. After you approve, it creates a separate branch and worktree. The code agent can read and edit only files in that worktree; it has no shell, browser, desktop, account-connection, or install tools. Use `inspect_self_edit` to create and review its patch. `test_self_edit` separately asks before running that checkout's `npm test` and `npm run build`, because project scripts execute code on your computer. A passing change stays on its branch for you to merge manually. `rollback_self_edit` removes that branch and its worktree after another confirmation. This edits source code; it does not retrain the AI model or modify the installed app that is currently running.
+
+### Windows launcher
+
+After installing JARVIS, double-click `JARVIS-Launcher.cmd` to open it. The launcher checks beside itself and the usual per-user and system install locations. For a custom install path, place the launcher beside `roamies.exe`. It does not install or download anything. The Windows workflow includes it in the downloadable build artifact and checks that `--check` resolves the installed executable.
+
+### Windows development build
+
+From this branch, use Git Bash on Windows with the build prerequisites in the [build instructions](#get-started). Run:
+
+```bash
+cd showcase/tauri
+./build.sh dev
+```
+
+The development build retains the Roamies application identity, data locations, and model sign-in. Use the Model page to sign in or connect a local provider.
+
+### Verification status
+
+The sidecar tests cover task state after restart, approval binding, and emergency cancellation of running and pending agents. Live Windows desktop, voice, and account-connected email flows still require end-to-end testing. The branch does not yet include the requested dedicated Gmail and Outlook setup, Playwright service, or SQLite migration.
+
 <p align="center">
   <img src="showcase/tauri/src-tauri/icons/128x128@2x.png" width="128" alt="Roamies icon">
 </p>
@@ -86,6 +159,7 @@ quizzes you answer with a click.
 - **Updates itself:** updates are signature-checked before they install, then it restarts itself. The Windows installer isn't code-signed yet, so SmartScreen warns the first time. On Linux only the AppImage updates itself.
 - **Quick setup:** permissions, sign-in and a short chat so it gets to know you.
 - **Scheduled jobs:** ask for work at set times ("every weekday at 8, sum up the tech news") and a background agent does it then; see them on the panel's Abilities page, under Routines.
+- **Optional signed-in background browsing:** on Abilities → Routines, turn on **Use a separate browser** and open its sign-in window. Sign in there yourself, then close that window before you queue work. JARVIS uses a separate Chrome or Edge profile, never your everyday browser profile; it can read pages and fill ordinary labeled fields, while form submissions and account changes ask first. Sign-in credentials, verification codes and payment fields are blocked. It cannot solve CAPTCHA or other human checks, and it does not control your active mouse or keyboard. The profile and cookies stay on this computer; switching the feature off revokes access but keeps the profile until you remove it yourself.
 - **Skills:** install any skill by asking, with a GitHub repo or folder link, a skills.sh page or just its name (it asks first). Or say "remember how to do this" and it keeps the how-to; after a long task that worked it can learn one itself (Learn skills on the General page). They're on the Abilities page, under Skills.
 - **Connections:** ask it to connect an app or service ("connect my Linear") and it finds the official MCP server, asks you first, and takes any key in the chat input. Manage them on the Abilities page, under Connections.
 

@@ -5,20 +5,26 @@
 // ROAMIES_DATA_DIR (tests and benchmarks) stands in for the home folder, so they exercise the same migration.
 import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { migrateJarvisRoot } from './jarvis-data.mjs';
 import path from 'node:path';
 
 const SKIP = (name) => name === '.DS_Store' || name.endsWith('.tmp') || name === 'MOVED.txt';
 const TMP = /^\.Data-(\d+)\.tmp$/;
 
-export const baseDir = (env = process.env) => env.ROAMIES_DATA_DIR || os.homedir();
-export const roamiesDir = (env = process.env) => path.join(baseDir(env), 'Roamies');
+export const baseDir = (env = process.env) => env.JARVIS_DATA_DIR || env.ROAMIES_DATA_DIR || os.homedir();
+export const roamiesDir = (env = process.env) => {
+  const base = baseDir(env);
+  // On failure retain the original data location for this run.
+  try { migrateJarvisRoot(base); } catch (e) { console.error('[jarvis-data] migration deferred:', e.message); }
+  return path.join(base, !existsSync(path.join(base, 'JARVIS')) && existsSync(path.join(base, 'Roamies')) ? 'Roamies' : 'JARVIS');
+};
 
 // The old layout: ~/.gg/sidekick and ~/.gg/sidekick.json, or <ROAMIES_DATA_DIR>/sidekick(.json) in tests.
-export const oldBase = (env = process.env) => env.ROAMIES_DATA_DIR || path.join(os.homedir(), '.gg');
+export const oldBase = (env = process.env) => env.JARVIS_DATA_DIR || env.ROAMIES_DATA_DIR || path.join(os.homedir(), '.gg');
 
 /** Every path, new and old: `base` holds Roamies/, `old` holds the old sidekick/ and sidekick.json. */
 export function layout(base, old) {
-  const root = path.join(base, 'Roamies');
+  const root = path.join(base, 'JARVIS');
   return { root, dir: path.join(root, 'Data'), config: path.join(root, 'Data', 'settings.json'), oldDir: path.join(old, 'sidekick'), oldConfig: path.join(old, 'sidekick.json') };
 }
 
@@ -68,7 +74,12 @@ function verify(files, tmp) {
  * `afterCopy(tmp)` is for tests.
  */
 export function migrateData({ base = baseDir(), old = oldBase(), agent = false, log = (m) => console.error(`[datadir] ${m}`), afterCopy } = {}) {
+  if (!agent) { try { migrateJarvisRoot(base); } catch (e) { log(`JARVIS migration deferred: ${e.message}`); } }
   const L = layout(base, old);
+  if (!existsSync(L.root) && existsSync(path.join(base, 'Roamies'))) {
+    const root = path.join(base, 'Roamies');
+    Object.assign(L, { root, dir: path.join(root, 'Data'), config: path.join(root, 'Data', 'settings.json') });
+  }
   const paths = { root: L.root, dir: L.dir, config: L.config, legacy: false, migrated: false };
   const hasOld = isDir(L.oldDir) || existsSync(L.oldConfig);
   if (existsSync(L.dir) || !hasOld) return paths;
@@ -114,7 +125,7 @@ const cache = new Map();
 /** Paths for the current home (or ROAMIES_DATA_DIR), migrating on first use; resolved once per folder. */
 export function dataPaths(env = process.env) {
   const base = baseDir(env);
-  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!env.ROAMIES_AGENT }));
+  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!(env.JARVIS_AGENT || env.ROAMIES_AGENT) }));
   return cache.get(base);
 }
 

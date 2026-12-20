@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { recoverRun, resumeBrief } from '../job-recovery.mjs';
+import { powerBudget, parsePowerStatus } from '../power-policy.mjs';
+import { interpretLayout } from '../visual-layout.mjs';
+import { canStartScheduledWork } from '../resources.mjs';
+import { createModelRuntime } from '../model-runtime-core.mjs';
+const run = {state:'working',brief:'Read report',step:'Inspect report'};
+assert.equal(recoverRun(run,42),true); assert.equal(run.state,'paused'); assert.equal(run.ended,42);
+assert.equal(recoverRun(run,43),true); assert.match(resumeBrief(run,'Reviewed'),/Never repeat/);
+assert.throws(()=>resumeBrief({state:'done'}));
+assert.deepEqual(parsePowerStatus({ac:0,percent:15}),{ac:false,percent:15});
+assert.equal(powerBudget({ac:false,percent:15}).reads,1);
+assert.equal(canStartScheduledWork({pressure:'normal',platform:'win32'},{ac:0,percent:80}),false);
+assert.equal(canStartScheduledWork({pressure:'normal',platform:'win32'},{ac:1,percent:80}),true);
+assert.equal(canStartScheduledWork({pressure:'normal',platform:'win32'},null),false);
+const v=interpretLayout([{text:'Build failed',box:[0.1,0.8,0.5,0.1]},{text:'42%',box:[0.1,0.2,0.2,0.1]},{text:'password secret',box:[0,0,1,1]}]);
+assert.equal(v.status,'error'); assert.equal(v.region,'bottom'); assert.ok(!v.text.includes('password'));
+assert.equal(interpretLayout([{text:'not an error',box:[0,0,1,1]}]).status,'error'); // conservative alert
+assert.equal(interpretLayout([{text:'Build succeeded',box:[0,0,1,1]}]).status,'complete');
+assert.equal(interpretLayout([{text:'failed',box:[-1,0,1,1]}]).status,'unknown');
+let metadata; const model=createModelRuntime({createApiSession:()=>({prompt(){}}),events:x=>x,registerMetadata:m=>metadata=m});
+model.registerMetadata(['x']); assert.deepEqual(metadata,['x']);
+console.log('release 073 recovery, power, layout and adapter tests passed');

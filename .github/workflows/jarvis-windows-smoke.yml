@@ -1,0 +1,83 @@
+name: JARVIS Installed App Tests
+
+on:
+  workflow_run:
+    workflows: [JARVIS Windows Installer]
+    types: [completed]
+    branches: [jarvis]
+  workflow_dispatch:
+    inputs:
+      installer-run:
+        description: Windows installer workflow run ID
+        default: '48196925784'
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installed-app:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.installer-run || github.event.workflow_run.id || '48196925784' }}
+          name: JARVIS-Windows-x64
+          path: installer
+
+      - name: Check the installer and install it on a fresh Windows runner
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path 'installer/JARVIS-Windows-x64-Setup.exe').Path
+          $expected = ((Get-Content 'installer/SHA256.txt' -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($expected -ne $actual) { throw 'The Windows installer checksum did not match.' }
+          $process = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)." }
+
+      - name: Run the installed accessibility and speech checks
+        shell: pwsh
+        run: |
+          $paths = @((Join-Path $env:LOCALAPPDATA 'JARVIS'), (Join-Path $env:ProgramFiles 'JARVIS'))
+          $app = Get-ChildItem -Path $paths -Filter roamies.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw 'The installed executable is missing.' }
+          "JARVIS_EXE=$($app.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          & (Join-Path $app.DirectoryName 'roamies-hands.exe') --smoke
+          if ($LASTEXITCODE -ne 0) { throw 'The installed Windows accessibility smoke test failed.' }
+          & (Join-Path $app.DirectoryName 'roamies-voice.exe') --test-ort
+          if ($LASTEXITCODE -ne 0) { throw 'The installed Windows speech runtime test failed.' }
+
+      - name: Check two launches of the installed app and sidecar
+        shell: pwsh
+        run: |
+          $env:ROAMIES_DATA_DIR = Join-Path $env:RUNNER_TEMP 'jarvis-test-profile'
+          New-Item -ItemType Directory -Force $env:ROAMIES_DATA_DIR | Out-Null
+          Set-Content (Join-Path $env:ROAMIES_DATA_DIR 'sidekick.json') '{"onboarded":true,"setupVersion":2,"voice":false}'
+          $logs = Join-Path $env:ROAMIES_DATA_DIR 'Roamies/Data/logs'
+          function Count-Starts {
+            return @(Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue |
+              Select-String -Pattern ' start ').Count
+          }
+          foreach ($launch in 1..2) {
+            $before = Count-Starts
+            $app = Start-Process -FilePath $env:JARVIS_EXE -PassThru
+            try {
+              $ready = $false
+              for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                if ($app.HasExited) { throw "Launch $launch exited with code $($app.ExitCode)." }
+                if ((Count-Starts) -gt $before) { $ready = $true; break }
+                Start-Sleep -Seconds 1
+              }
+              if (-not $ready) { throw "Launch $launch did not start the sidecar in 60 seconds." }
+              Start-Sleep -Seconds 2
+              if ($app.HasExited) { throw "Launch $launch exited immediately after startup." }
+              "Launch $launch started the app and sidecar."
+            } finally {
+              if (-not $app.HasExited) { taskkill /PID $app.Id /T /F | Out-Null }
+              $app.WaitForExit(10000) | Out-Null
+            }
+          }

@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { excludedWindow, safeScreenText, needsLocalOcr } from '../screen-policy.mjs';
+assert.equal(excludedWindow({app:'Browser',title:'Bank login'}),true);
+assert.equal(excludedWindow({app:'Editor',title:'Notes'},['notes']),true);
+assert.equal(excludedWindow({app:'Editor',title:'Notes'}),false);
+assert.equal(safeScreenText('Status complete\npassword: secret\nmail a@b.com'),'Status complete · mail [email]');
+assert.equal(needsLocalOcr({text:'',controls:[]}),true);
+assert.equal(needsLocalOcr({text:'',controls:[{role:'password'}]}),false);
+assert.equal(needsLocalOcr({text:'Done'}),false);
+console.log('screen policy passed');

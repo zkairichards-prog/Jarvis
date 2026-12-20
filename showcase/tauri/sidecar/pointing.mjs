@@ -79,3 +79,24 @@ export function readProblem(read, windowId, turn) {
   if (read.turn !== turn) return `The read_window list: ${OLD_LOOK}`;
   return null;
 }
+
+const screenItems = (screen) => [...new Set([
+  ...(screen?.controls ?? []).filter((c) => !c.offscreen).map((c) => `${c.role ?? ''} ${c.label ?? ''} ${c.value ?? ''}`),
+  ...(Array.isArray(screen?.texts) ? screen.texts : screen?.texts ? [screen.texts] : []),
+].map((s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 180)).filter(Boolean))];
+
+/** Catch a changed window or a substantially different accessible view before acting on remembered screen context. */
+export function screenDrift(previous, current) {
+  if (!previous || !current) return null;
+  if (previous.win != null && current.win != null && String(previous.win) !== String(current.win))
+    return { reason: 'the active window changed' };
+  const oldTitle = String(previous.title ?? '').trim().toLowerCase();
+  const newTitle = String(current.title ?? '').trim().toLowerCase();
+  if (oldTitle && newTitle && oldTitle !== newTitle) return { reason: 'the window title changed' };
+  const before = screenItems(previous), after = screenItems(current);
+  if (Math.min(before.length, after.length) < 6) return null;
+  const now = new Set(after);
+  const shared = before.filter((item) => now.has(item)).length;
+  const overlap = shared / Math.max(before.length, after.length);
+  return overlap < 0.28 ? { reason: 'most visible controls or text changed', overlap } : null;
+}

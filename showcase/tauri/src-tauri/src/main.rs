@@ -2038,6 +2038,15 @@ fn update(app: &AppHandle, install: bool) {
             }
             to_sidecar(&app, &m);
         };
+        // Builds without a signed feed must never report "up to date" or attempt
+        // an empty endpoint. The bundled configuration is the build-time source.
+        let configured = serde_json::from_str::<Value>(include_str!("../tauri.conf.json"))
+            .ok().and_then(|c| c["plugins"]["updater"]["endpoints"].as_array().cloned())
+            .map(|a| !a.is_empty()).unwrap_or(false);
+        if !configured {
+            status("unconfigured", json!({ "error": "Automatic updates are unavailable in this build. Download the installer from https://github.com/zkairichards-prog/Jarvis/releases." }));
+            return;
+        }
         let found = match app.updater() {
             Ok(u) => u.check().await,
             Err(e) => Err(e),
@@ -2104,7 +2113,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         Some("onboarding") => open_onboarding(app, msg.get("mode").and_then(Value::as_str)),
         Some("keybinds") => {
-            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list")] {
+            for (slot, which) in [(0usize, "summon"), (1, "snap"), (2, "list"), (3, "emergency")] {
                 if let Some(accel) = msg.get(which).and_then(Value::as_str) {
                     if let Err(e) = set_hotkey(slot, accel) {
                         eprintln!("{which} shortcut {accel}: {e}");
@@ -2279,6 +2288,9 @@ fn main() {
             }
             if let Err(e) = set_hotkey(1, "Control+Alt+KeyA") {
                 eprintln!("could not register the area shortcut: {e}");
+            }
+            if let Err(e) = set_hotkey(3, "Control+Shift+F12") {
+                eprintln!("could not register the emergency stop shortcut: {e}");
             }
             #[cfg(target_os = "macos")]
             refresh_screen_notches();

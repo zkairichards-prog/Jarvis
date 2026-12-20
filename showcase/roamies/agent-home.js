@@ -190,7 +190,7 @@
   const refit = () => { for (const s of shelves) fitNames(s.el); };
   document.fonts?.load('400 11px "Martian Mono"').then(refit, () => {});
   document.fonts?.addEventListener?.('loadingdone', refit);
-  const statusOf = (a) => (a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
+  const statusOf = (a) => (a.state === 'paused' ? 'Paused for review' : a.state === 'waiting' ? 'Waiting for your yes' : a.state === 'failed' ? `Couldn't finish: ${a.reason ?? 'something went wrong'}` : a.step || 'Starting');
   function makeRow(a) {
     const el = mk('li', 'ah-row shut'), inner = mk('div', 'ah-row-in'), line = mk('div', 'ah-line');
     const mini = mk('canvas', 'ah-mini'); mini.setAttribute('aria-hidden', 'true');
@@ -203,8 +203,11 @@
     yes.type = no.type = 'button';
     const askIn = mk('div', 'ah-ask-in'), askPad = mk('div', 'ah-ask-pad');
     btns.append(yes, no); askPad.append(q, btns); askIn.append(askPad); ask.append(askIn);
-    text.append(title, status); line.append(mini, text, x); inner.append(line, ask); el.append(inner);
-    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, ask, q, yes, no, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6 };
+    const pause = mk('button', 'ah-chip', 'Pause'); pause.type = 'button';
+    pause.setAttribute('aria-label', 'Pause or resume background task');
+    pause.addEventListener('click', () => send({ type: row.agent.state === 'paused' ? 'agent_resume' : 'agent_pause', id: row.id }));
+    text.append(title, status); line.append(mini, text, pause, x); inner.append(line, ask); el.append(inner);
+    const row = { id: a.id, el, mini, ctx: mini.getContext('2d'), title, status, x, pause, ask, q, yes, no, agent: a, pose: 'work', poseAt: now(), hidden: false, seed: Math.random() * 6 };
     row.d = sizeCanvas(mini, 32);
     x.addEventListener('click', () => {
       if (row.agent.state === 'failed') { send({ type: 'agent_dismiss', id: row.id }); removeRow(row, 'stop'); return; }
@@ -228,6 +231,7 @@
     return row;
   }
   function paint(row) {
+    if (row.pause) { row.pause.textContent = row.agent.state === 'paused' ? 'Resume' : 'Pause'; row.pause.hidden = !['working','waiting','paused'].includes(row.agent.state); }
     const a = row.agent;
     row.el.dataset.state = a.state;
     row.title.textContent = a.title;

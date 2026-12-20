@@ -1,0 +1,54 @@
+{
+  "scope": "standalone pure function fixtures; not end-to-end",
+  "results": [
+    {
+      "name": "status error",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.0009055000000000001,
+      "p95_ms": 0.001173
+    },
+    {
+      "name": "status complete",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.0022494999999999998,
+      "p95_ms": 0.002583
+    },
+    {
+      "name": "redact",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.0035345000000000003,
+      "p95_ms": 0.006371
+    },
+    {
+      "name": "focus",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.0014505,
+      "p95_ms": 0.001898
+    },
+    {
+      "name": "power",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.00032050000000000004,
+      "p95_ms": 0.000589
+    },
+    {
+      "name": "recovery",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.000678,
+      "p95_ms": 0.003465
+    },
+    {
+      "name": "arithmetic",
+      "runs": 100,
+      "errors": 0,
+      "p50_ms": 0.0077695,
+      "p95_ms": 0.013449
+    }
+  ]
+}

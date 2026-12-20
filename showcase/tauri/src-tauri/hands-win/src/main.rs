@@ -111,6 +111,7 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             let Some(w) = resolve("front") else { out(o) };
             o["app"] = w.app.clone().into();
             o["exe"] = w.exe.clone().into();
+            o["window"] = w.id.into();
             let title = if win::front_pid() == Some(w.pid) { win::front_title() } else { w.title.clone() };
             if !title.is_empty() {
                 o["title"] = title.into();
@@ -158,6 +159,35 @@ fn windows_main(cmd: &str, args: &[String]) -> ! {
             match select::select(file) {
                 Ok(Some(_)) => out(json!({ "ok": true, "file": file })),
                 Ok(None) => out(json!({ "ok": false, "cancelled": true })),
+                Err(e) => fail(&e),
+            }
+        }
+        "power-status" => {
+            #[repr(C)]
+            struct Status { ac: u8, flags: u8, percent: u8, saver: u8, life: u32, full: u32 }
+            #[link(name = "kernel32")]
+            extern "system" { fn GetSystemPowerStatus(status: *mut Status) -> i32; }
+            let mut status = Status { ac: 255, flags: 255, percent: 255, saver: 0, life: 0, full: 0 };
+            if unsafe { GetSystemPowerStatus(&mut status) } == 0 { fail("Power status unavailable"); }
+            out(json!({ "ok": true, "ac": status.ac, "percent": status.percent }));
+        }
+        "window-vision" => {
+            let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
+            match capture::private_jpeg(win::hwnd(w.id)) {
+                Ok(image) => out(json!({ "ok": true, "image": image, "window": win_info(&w) })),
+                Err(e) => fail(&e),
+            }
+        }
+        "window-ocr" | "window-layout" => {
+            let Some(w) = arg(1).and_then(resolve) else { fail("No matching window is open.") };
+            if cmd == "window-layout" {
+                match ocr::window_lines(&w) {
+                    Ok(lines) => out(json!({ "ok": true, "lines": lines, "window": win_info(&w) })),
+                    Err(e) => fail(&e),
+                }
+            }
+            match ocr::window_text(&w) {
+                Ok(text) => out(json!({ "ok": true, "text": text, "window": win_info(&w) })),
                 Err(e) => fail(&e),
             }
         }

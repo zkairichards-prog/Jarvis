@@ -1,6 +1,6 @@
 // Side calls: which model folds and learns, the retry, the transcript they read, and what's kept of their reply.
 import assert from 'node:assert/strict';
-import { foldInput, foldPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, sideThinking, summaryModelFor, transcript } from '../brain.mjs';
+import { foldInput, foldPrompt, memoryInput, memoryPrompt, once, oneShot, parseBrain, sideThinking, summaryModelFor, transcript } from '../brain.mjs';
 
 // The summary model is gg-core's cheaper pick, unless the current model is cheaper still.
 assert.equal(summaryModelFor('anthropic', 'claude-opus-5-5'), 'claude-sonnet-5-5', 'Opus folds on Sonnet');
@@ -21,6 +21,29 @@ assert.equal(sideThinking('huggingface', 'deepseek-ai/DeepSeek-V4.1-Flash', 'low
   assert.deepEqual(tried, ['claude-sonnet-5-5', 'claude-opus-5-5']);
   assert.equal(r.model, 'claude-opus-5-5');
   await assert.rejects(oneShot({ provider: 'anthropic', model: 'claude-haiku-5-5', system: 's', text: 't', run: async () => { throw new Error('down'); } }), /down/, 'no second try on the same model');
+}
+
+// Tool-less memory work goes straight to the provider stream, with one credential read.
+{
+  let request, credentialReads = 0;
+  async function* fakeStream(options) {
+    request = options;
+    yield { type: 'text_delta', text: 'A short summary.' };
+    yield { type: 'done', stopReason: 'end_turn' };
+  }
+  const text = await once({
+    provider: 'openai', model: 'gpt-6-luna', system: 'Return a summary.', text: 'Summarize this.',
+    credsFor: async () => { credentialReads++; return { accessToken: 'test-token', accountId: 'test-account', baseUrl: 'https://example.test/v1' }; },
+    streamFn: fakeStream,
+  });
+  assert.equal(text, 'A short summary.');
+  assert.equal(credentialReads, 1);
+  assert.deepEqual(request.messages, [{ role: 'system', content: 'Return a summary.' }, { role: 'user', content: 'Summarize this.' }]);
+  assert.equal(request.provider, 'openai');
+  assert.equal(request.apiKey, 'test-token');
+  assert.equal(request.accountId, 'test-account');
+  assert.equal(request.baseUrl, 'https://example.test/v1');
+  assert.deepEqual(request.tools, []);
 }
 
 // The reply: JSON (fenced or not), facts redacted and checked, replaces only for ids that exist.

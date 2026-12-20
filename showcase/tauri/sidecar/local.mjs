@@ -109,10 +109,10 @@ export async function syncLocal(auth, servers, { windows, probe } = {}) {
 
 /** What to say when a server is connected but none of its models can be used. `short`: one line, for its row. */
 export function noModelsNote(server, all, short = false) {
-  if (short) return server.id === 'ollama' ? 'None can see images. Try: ollama pull qwen3-vl:8b'
+  if (short) return server.id === 'ollama' ? 'Try: ollama pull qwen3-vl:4b-instruct'
     : server.id === 'lmstudio' ? 'None can see images. Get Qwen3-VL 8B in LM Studio.'
     : all ? 'None marked as seeing images. Re-add to change.' : 'No models served.';
-  if (server.id === 'ollama') return "None of Ollama's models can see images. Get one with: ollama pull qwen3-vl:8b";
+  if (server.id === 'ollama') return "None of Ollama's models can see images. Get one with: ollama pull qwen3-vl:4b-instruct";
   if (server.id === 'lmstudio') return all ? 'None of the models in LM Studio can see images. Download a vision model in LM Studio (Qwen3-VL 8B is a good start).' : 'LM Studio has no models yet. Download a vision model in LM Studio (Qwen3-VL 8B is a good start).';
   return all ? `${server.label} didn't say its models can see images. If they can, remove it and add it again with "Its models can see images" on.` : `${server.label} isn't serving any models.`;
 }

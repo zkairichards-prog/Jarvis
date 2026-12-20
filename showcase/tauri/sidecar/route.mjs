@@ -42,6 +42,25 @@ export const JOB_PATTERNS = {
 const CHITCHAT = /^\s*(thanks?( you)?|thx|ok(ay)?|cool|nice|great|got it|perfect|awesome|yes|yep|yeah|no|nope|sure|stop|never ?mind|good|hi|hello|hey)\b[\s.!?]*$/i;
 export const isChitchat = (text) => CHITCHAT.test(String(text ?? ''));
 
+const SIMPLE_QUESTION = /^(?:what|who|when|where|why|how|is|are|do|does|can|could|would|should|define|explain)\b/i;
+const NOT_FAST = /\b(?:write|make|build|create|edit|fix|debug|change|update|open|launch|close|click|type|fill|paste|send|email|message|post|publish|pay|purchase|buy|delete|install|download|search|browse|look up|research|compare|review|analy[sz]e|current|latest|today|newest|tomorrow|schedule|remind|remember|submit|account|password|verification|payment|credit card|bank|tax|legal|medical|medicine|symptom|injury|dose|medication|code|script|file|folder|app|website)\b/i;
+
+/** Conservative fast lane: low-stakes, short conversational turns only. */
+export function isSimpleTurn(text) {
+  const t = String(text ?? '').trim();
+  if (!t || t.length > 220 || /[\r\n]|https?:\/\/|www\.|@/.test(t)) return false;
+  if (isChitchat(t)) return true;
+  if (!SIMPLE_QUESTION.test(t) || NOT_FAST.test(t)) return false;
+  if ((t.match(/\?/g) ?? []).length > 1) return false;
+  return true;
+}
+
+/** Pick a same-provider fast model only when the request fits the conservative fast lane. */
+export function pickFastModel(text, { provider, currentModel, fastModel, canRun = () => false, hasImage = false } = {}) {
+  if (hasImage || !isSimpleTurn(text) || !provider || !fastModel || fastModel === currentModel || !canRun(provider, fastModel)) return null;
+  return { provider, model: fastModel, spec: `${provider}:${fastModel}`, slot: 'fast' };
+}
+
 /** The kinds of job a request looks like, in JOB_KINDS order. System lines ("(Reminder…)") and chit-chat are none. */
 export function jobKinds(text, { agentCheck = wantsAgent } = {}) {
   const t = String(text ?? '').trim();

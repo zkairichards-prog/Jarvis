@@ -75,3 +75,40 @@ pub fn ocr_find(win: Option<&Win>, needle: &str, all: bool) -> Result<Vec<Value>
     }
     Ok(found.into_iter().map(|(r, s)| json!({ "text": s, "role": "text", "bounds": r.tenths() })).collect())
 }
+
+// Local OCR for opt-in screen awareness. Return bounded text, never image bytes.
+pub fn window_text(win: &Win) -> Result<String, String> {
+    let Some((shot, _)) = crate::capture::private_window(crate::win::hwnd(win.id)) else { return Err("Private window capture failed".into()) };
+    let max = OcrEngine::MaxImageDimension().unwrap_or(4096) as usize;
+    if shot.w > max || shot.h > max { return Err("Window exceeds OCR size limit".into()); }
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| NO_LANGUAGE.to_string())?;
+    let result = bitmap(&shot).and_then(|b| engine.RecognizeAsync(&b)?.join()).map_err(|e| e.to_string())?;
+    Ok(result.Text().map_err(|e| e.to_string())?.to_string().chars().take(1800).collect())
+}
+
+// Spatial OCR provides local layout evidence without saving or transmitting pixels.
+pub fn window_lines(win: &Win) -> Result<Vec<serde_json::Value>, String> {
+    let Some((shot, _)) = crate::capture::private_window(crate::win::hwnd(win.id)) else { return Err("Private window capture failed".into()) };
+    let max = OcrEngine::MaxImageDimension().unwrap_or(4096) as usize;
+    if shot.w == 0 || shot.h == 0 || shot.w > max || shot.h > max { return Err("Invalid window size".into()); }
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| NO_LANGUAGE.to_string())?;
+    let result = bitmap(&shot).and_then(|b| engine.RecognizeAsync(&b)?.join()).map_err(|e| e.to_string())?;
+    let mut lines = Vec::new();
+    for line in result.Lines().map_err(|e| e.to_string())? {
+        if lines.len() >= 40 { break; }
+        let text: String = line.Text().map(|t| t.to_string()).unwrap_or_default().chars().take(160).collect();
+        let mut bounds: Option<(f32,f32,f32,f32)> = None;
+        if let Ok(words) = line.Words() {
+            for word in words {
+                if let Ok(r) = word.BoundingRect() {
+                    let (x,y,x2,y2) = (r.X,r.Y,r.X+r.Width,r.Y+r.Height);
+                    bounds = Some(match bounds { None => (x,y,x2,y2), Some((a,b,c,d)) => (a.min(x),b.min(y),c.max(x2),d.max(y2)) });
+                }
+            }
+        }
+        if let Some((x,y,r,b)) = bounds {
+            lines.push(json!({"text":text,"box":[x/shot.w as f32,y/shot.h as f32,(r-x)/shot.w as f32,(b-y)/shot.h as f32]}));
+        }
+    }
+    Ok(lines)
+}
