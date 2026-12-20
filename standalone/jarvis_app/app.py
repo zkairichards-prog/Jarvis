@@ -33,6 +33,8 @@ class App:
         root.geometry(f"{w}x{h}+{x}+{y}"); root.minsize(min(w,820),min(h,560))
         style(root)
         self.store=store or Store(data_root())
+        from .commitments import Commitments
+        self.commitments=Commitments(self.store)
         self.events=queue.Queue(); self.closed=False
         self.speech=Speech()
         self.wake=WakeListener(self.events.put)
@@ -41,7 +43,7 @@ class App:
         from .focus import Focus
         from .guidance import Guidance
         self.focus=Focus(); self.guidance=Guidance(); self.next_focus=0
-        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:configured_model({k:self.store.get(k,d) for k,d in {"provider":"local","model":"qwen3:4b","fast_answers":False,"hosted_model":"gpt-4.1-mini","hosted_context":False}.items()})))
+        self.worker=Worker(self.store,self.events.put,model_factory or (lambda:configured_model({k:self.store.get(k,d) for k,d in {"provider":"local","model":"qwen3:4b","fast_answers":False,"hosted_model":"gpt-4.1-mini","hosted_context":False,"tool_fallback":False}.items()})))
         self.model_factory=model_factory
         self.agent_mode=tk.BooleanVar(value=False)
         self.web_enabled=tk.BooleanVar(value=bool(self.store.get("web_tools",False)))
@@ -397,7 +399,7 @@ class App:
             if p.get("kind")=="edit":
                 def verify(a=actions,k=key,w=win):
                     if not messagebox.askyesno("Run project tests?",
-                        "Run Python unittest discovery on a temporary copy with this proposed edit? "
+                        "Run Python unittest discovery on a temporary copy with all proposed edits? "
                         "Tests can execute project code with your Windows permissions. Only continue for trusted projects.",parent=w): return
                     from .verification import run_tests
                     cancel=threading.Event()
@@ -405,7 +407,7 @@ class App:
                     out=textbox(status_win,False,12); out.pack(fill="both",expand=True)
                     button(status_win,"Cancel",cancel.set).pack(pady=6)
                     def run():
-                        try: result=run_tests(a.workspace.root,True,cancel,overlay={a.proposals[k]["path"]:a.proposals[k]["text"]})
+                        try: result=run_tests(a.workspace.root,True,cancel,overlay=a.preview_overlay())
                         except Exception as e: result={"verified":False,"output":str(e)}
                         self.events.put(("verification",status_win,out,result))
                     threading.Thread(target=run,daemon=True).start()
@@ -426,6 +428,8 @@ class App:
         self.poll_watch(now)
         if now-self.last_power>=15:
             self.power=power_status(); self.last_power=now
+        for item in self.commitments.due():
+            messagebox.showinfo("Commitment due",item["text"],parent=self.root)
         for reminder in self.store.claim_reminders():
             messagebox.showinfo("JARVIS reminder",reminder["text"],parent=self.root)
         if self.focus.until and time.time()>=self.focus.until:
@@ -926,6 +930,7 @@ class App:
             variable=self.web_enabled,command=lambda:self.store.set("web_tools",self.web_enabled.get())).pack(anchor="w",pady=8)
         row=frame(p); row.pack(fill="x",pady=8)
         button(row,"Set reminder",self.new_reminder).pack(side="left")
+        button(row,"Commitments",self.commitments_dialog).pack(side="left",padx=5)
         button(row,"Start focus",self.start_focus).pack(side="left",padx=5)
         button(row,"Stop focus",lambda:self.focus.stop()).pack(side="left")
         button(row,"Guided steps",self.guide).pack(side="left",padx=5)
@@ -964,6 +969,29 @@ class App:
         i=self.skill_list.current()
         if i>=0 and messagebox.askyesno("Remove skill","Delete this saved workflow?",parent=self.root):
             self.store.delete_skill(self.skill_rows[i]["id"]); self.refresh_skills()
+
+    def commitments_dialog(self):
+        win=tk.Toplevel(self.root); win.title("Commitments"); win.geometry("490x360")
+        items=tk.Listbox(win); items.pack(fill="both",expand=True,padx=12,pady=12)
+        rows=[]
+        def refresh():
+            rows[:]=[r for r in self.commitments.list() if r["state"]=="open"]
+            items.delete(0,"end")
+            for r in rows:
+                due=time.strftime("%b %d %H:%M",time.localtime(r["due"])) if r["due"] else "No due time"
+                items.insert("end",due+" · "+r["text"])
+        def add():
+            text=simpledialog.askstring("Commitment","What did you commit to?",parent=win)
+            if not text: return
+            minutes=simpledialog.askinteger("Due","Remind in how many minutes?",minvalue=1,maxvalue=525600,parent=win)
+            if minutes:
+                self.commitments.add(text,time.time()+minutes*60); refresh()
+        def complete():
+            sel=items.curselection()
+            if sel: self.commitments.complete(rows[sel[0]]["id"]); refresh()
+        button(win,"Add commitment",add).pack(side="left",padx=12,pady=8)
+        button(win,"Mark done",complete).pack(side="right",padx=12,pady=8)
+        refresh()
 
     def new_reminder(self):
         text=simpledialog.askstring("Reminder","What should I remind you about?",parent=self.root)
@@ -1043,6 +1071,9 @@ class App:
         self.model_detail=label(c,"Ollama status pending",color=CYAN,wraplength=600,justify="left")
         self.model_detail.pack(anchor="w",pady=5)
         ttk.Checkbutton(c,text="Prefer faster answers (skip model thinking when supported)",variable=self.fast,command=lambda:self.store.set("fast_answers",self.fast.get())).pack(anchor="w")
+        self.tool_fallback=tk.BooleanVar(value=self.store.get("tool_fallback",False))
+        ttk.Checkbutton(c,text="Allow another installed local model for tool tasks if needed",
+            variable=self.tool_fallback,command=lambda:self.store.set("tool_fallback",self.tool_fallback.get())).pack(anchor="w")
         label(c,"Ollama connects only at 127.0.0.1. Install or start Ollama separately; no cloud provider or API key is required.",color=MUTED,wraplength=580,justify="left").pack(anchor="w",pady=(0,12))
         label(c,"Optional hosted model",size=16,weight="bold").pack(anchor="w",pady=8)
         self.provider=tk.StringVar(value=self.store.get("provider","local"))

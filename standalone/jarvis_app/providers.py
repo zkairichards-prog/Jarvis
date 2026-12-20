@@ -66,4 +66,6 @@ def configured_model(settings):
     if settings.get("provider","local")=="hosted":
         return Hosted(settings.get("hosted_model","gpt-4.1-mini"),
                       allow_context=settings.get("hosted_context",False))
-    return Ollama(settings.get("model","qwen3:4b"),fast_answers=settings.get("fast_answers",False))
+    model=Ollama(settings.get("model","qwen3:4b"),fast_answers=settings.get("fast_answers",False))
+    model.allow_tool_fallback=bool(settings.get("tool_fallback",False))
+    return model

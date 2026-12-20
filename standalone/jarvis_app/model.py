@@ -21,6 +21,7 @@ class Ollama:
             raise ModelError("Choose a local Ollama model tag, for example qwen3:4b.")
         self.model = model
         self.fast_answers = bool(fast_answers)
+        self.allow_tool_fallback = False
         self.http = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def request(self, endpoint, data=None, timeout=15):

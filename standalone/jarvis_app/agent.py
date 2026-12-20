@@ -50,6 +50,10 @@ SCHEMAS={
  "list_files":schema("list_files","List relative text file paths in the selected task workspace.",{},[]),
  "read_file":schema("read_file","Read a supported text file within the selected workspace.",{"path":STR},["path"]),
  "search_files":schema("search_files","Find literal text in the selected workspace.",{"query":STR},["query"]),
+ "read_file_page":schema("read_file_page","Read numbered source lines. Start is a decimal line number.",{"path":STR,"start":STR},["path","start"]),
+ "find_definition":schema("find_definition","Find Python function or class definitions by exact identifier in the selected project.",{"symbol":STR},["symbol"]),
+ "find_references":schema("find_references","Find Python name and attribute references by exact identifier. Static matches may be ambiguous.",{"symbol":STR},["symbol"]),
+ "inspect_symbols":schema("inspect_symbols","Find relevant source excerpts with file and line references in the selected workspace.",{"query":STR},["query"]),
  "propose_edit":schema("propose_edit","Propose an exact replacement in an existing workspace text file. Requires user review. Read the file first.",{"path":STR,"old":STR,"new":STR},["path","old","new"]),
  "propose_file":schema("propose_file","Prepare a new text file for user review. Does not write or overwrite anything.",{"path":STR,"text":STR},["path","text"]),
  "web_search":schema("web_search","Search public English Wikipedia. Sends the query to Wikipedia.",{"query":STR},["query"]),
@@ -67,7 +71,7 @@ class ToolSession:
         self.names={"calculate"}
         self.actions=None
         if self.workspace:
-            self.names.update(("list_files","read_file","search_files","propose_file","propose_edit"))
+            self.names.update(("list_files","read_file","search_files","inspect_symbols","read_file_page","find_definition","find_references","propose_file","propose_edit"))
             from .actions import DraftActions
             self.actions=DraftActions(self.workspace)
         if status: self.names.add("system_status")
@@ -91,6 +95,15 @@ class ToolSession:
 
     def invoke(self,name,args):
         if name=="calculate": return calculate(args["expression"])
+        if name=="read_file_page":
+            if not args["start"].isdigit() or len(args["start"])>6: raise ValueError("Invalid line number.")
+            return self.workspace.read_lines(args["path"],int(args["start"]),30)
+        if name in ("find_definition","find_references"):
+            from .symbols import navigate
+            return navigate(self.workspace,args["symbol"],references=name=="find_references")
+        if name=="inspect_symbols":
+            from .evidence import excerpts
+            return excerpts(self.workspace,args["query"])
         if name=="propose_edit": return self.actions.propose_edit(args["path"],args["old"],args["new"])
         if name=="propose_file": return self.actions.propose(args["path"],args["text"])
         if name=="web_search": return self.web.search(args["query"])
@@ -137,6 +150,14 @@ class ToolSession:
 def run_agent(model,messages,cancel,session,progress):
     """Tool messages are untrusted data; only the strict registry can execute."""
     caps=model.capabilities()
+    if "tools" not in caps and session.workspace and getattr(model,"allow_tool_fallback",False):
+        from .routing import select_local
+        from .model import Ollama
+        original=model
+        model,tag=select_local(model.model,("completion","tools"),True,
+            factory=lambda tag:Ollama(tag,fast_answers=original.fast_answers))
+        progress("Local tool model selected: "+tag)
+        caps=model.capabilities()
     if "tools" not in caps:
         if session.workspace: raise AgentError("This model does not support tool calling. Choose a tool-capable local model to inspect project files.")
         progress("Model lacks tool calling; answering without tools")
@@ -147,7 +168,12 @@ def run_agent(model,messages,cancel,session,progress):
     for step in range(MAX_ROUNDS):
         if cancel.is_set(): return
         progress(f"Planning · round {step+1}/{MAX_ROUNDS}")
-        response=model.tool_turn(messages,session.schemas,cancel)
+        try:
+            response=model.tool_turn(messages,session.schemas,cancel)
+        except (TimeoutError,ConnectionError):
+            if cancel.wait(.35): return
+            progress("Retrying read-only model decision once")
+            response=model.tool_turn(messages,session.schemas,cancel)
         if cancel.is_set(): return
         calls=response.get("tool_calls",[])
         if not calls:

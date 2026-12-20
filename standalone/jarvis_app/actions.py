@@ -113,6 +113,18 @@ class DraftActions:
             if os.path.exists(tmp): os.unlink(tmp)
         return str(target)
 
+    def preview_overlay(self):
+        """Return reviewed edit candidates for a combined test run. No writes."""
+        overlay={}
+        for p in self.proposals.values():
+            if p.get("kind")!="edit": continue
+            if p["path"] in overlay: raise ValueError("Conflicting proposals for the same file.")
+            target=self.workspace.path(p["path"])
+            if hashlib.sha256(target.read_bytes()).hexdigest()!=p["digest"]:
+                raise PermissionError("A proposed file changed. Refresh the proposal.")
+            overlay[p["path"]]=p["text"]
+        return overlay
+
     def workspace_backup_root(self):
         from .lifecycle import data_root
         return data_root()/"edit-backups"

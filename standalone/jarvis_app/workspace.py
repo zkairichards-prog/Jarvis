@@ -69,6 +69,21 @@ class Workspace:
         lines=["[redacted]" if any(s in line.casefold() for s in SECRET) else line for line in text.splitlines()]
         return "\n".join(lines)[:12000]
 
+    def read_lines(self,relative,start=1,count=60):
+        """Read a bounded page with original line numbers and credential redaction."""
+        if type(start) is not int or type(count) is not int or start<1 or count<1 or count>120:
+            raise ValueError("Use a positive line number and at most 120 lines.")
+        p=self.path(relative)
+        with p.open("rb") as f: data=f.read(MAX_BYTES+1)
+        if len(data)>MAX_BYTES: raise ValueError("File exceeds read budget.")
+        lines=data.decode("utf-8-sig").splitlines()
+        result=[]
+        for number,line in enumerate(lines[start-1:start-1+count],start):
+            safe="[redacted]" if any(s in line.casefold() for s in SECRET) else line
+            result.append({"line":number,"text":safe[:240]})
+        return {"path":relative,"lines":result,"total_lines":len(lines),
+                "next_line":start+count if start+count<=len(lines) else None}
+
     def search(self,query):
         if not isinstance(query,str) or not query.strip() or len(query)>100: raise ValueError("Use a short literal search term.")
         matches=[]
