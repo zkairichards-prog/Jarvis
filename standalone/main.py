@@ -113,18 +113,34 @@ def main():
     parser.add_argument("--ui-smoke")
     parser.add_argument("--ready-file")
     parser.add_argument("--startup",action="store_true")
+    parser.add_argument("--safe-mode",action="store_true",help="Open with a separate recovery profile and no tray or global shortcuts")
+    parser.add_argument("--diagnostics",action="store_true",help="Open the startup log folder")
+    parser.add_argument("--hidden-smoke",action="store_true",help=argparse.SUPPRESS)
     args=parser.parse_args()
+    from jarvis_app.lifecycle import emergency_log,startup_notice
     root_path=data_root()
     instance=None
+    emergency_log("Launch requested"+(" (safe mode)" if args.safe_mode else ""))
     try:
+        if args.diagnostics:
+            root_path.mkdir(parents=True,exist_ok=True)
+            if os.name=="nt": os.startfile(str(root_path))
+            else: print(root_path)
+            return 0
         configure_logging(root_path)
         if args.smoke:
             smoke(); return 0
         if args.ui_smoke:
             ui_smoke(args.ui_smoke); return 0
-        instance=Instance(root_path)
+        # Recovery uses a separate database and mutex, so it can open even if
+        # the normal instance is stuck or its database is damaged.
+        profile=root_path/"recovery" if args.safe_mode else root_path
+        instance=Instance(profile, namespace="Recovery" if args.safe_mode else "Desktop")
         if instance.already:
-            focus_existing()
+            if not focus_existing(args.safe_mode):
+                emergency_log("Existing instance could not be restored")
+                startup_notice("JARVIS is already running but its window could not be restored. Quit JARVIS in Task Manager, or use JARVIS Safe Mode from Start.")
+                return 1
             return 0
         if os.name=="nt":
             import ctypes
@@ -132,17 +148,39 @@ def main():
         import tkinter as tk
         from jarvis_app.app import App
         root=tk.Tk()
-        app=App(root)
-        root.update_idletasks()
-        root.update()
+        root.withdraw()
+        from jarvis_app.store import Store
+        app=App(root,store=Store(profile),tray_enabled=False,auto_tick=False)
+        # Show the window before optional integrations can initialize.
+        if args.safe_mode: root.title("JARVIS — Safe Mode")
+        root.deiconify()
+        import time
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline:
+            root.update_idletasks()
+            root.update()
+            if root.winfo_viewable(): break
+            time.sleep(.03)
         if not root.winfo_viewable():
             raise RuntimeError("Desktop window did not become visible.")
+        if args.hidden_smoke:
+            if not args.ready_file: raise ValueError("Hidden smoke requires a marker.")
+            root.withdraw()
+        if not args.safe_mode and os.name=="nt":
+            def start_integrations():
+                app.tray.start(); app.hotkeys.start()
+            root.after(700,start_integrations)
+        root.after(80,app.poll)
+        root.after(100,app.tick)
+        root.after(200,app.probe_models)
         logging.info("Main window ready: %sx%s",root.winfo_width(),root.winfo_height())
         if args.ready_file:
-            Path(args.ready_file).write_text(json.dumps({"visible":True,"title":root.title(),"version":__import__("jarvis_app").__version__}),encoding="utf-8")
+            Path(args.ready_file).write_text(json.dumps({"visible":bool(root.winfo_viewable()),"title":root.title(),"version":__import__("jarvis_app").__version__}),encoding="utf-8")
         root.mainloop()
         return 0
     except Exception:
+        import traceback
+        emergency_log(traceback.format_exc())
         logging.exception("JARVIS failed to start")
         if args.ui_smoke or args.smoke:
             return 1

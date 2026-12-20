@@ -79,7 +79,7 @@ jobs:
             while (!(Test-Path $ready) -and !$p.HasExited -and $sw.Elapsed.TotalSeconds -lt 25) { Start-Sleep -Milliseconds 100 }
             if ($p.HasExited -or !(Test-Path $ready)) { throw 'Desktop did not initialize' }
             $r=Get-Content $ready -Raw | ConvertFrom-Json
-            if (!$r.visible -or $r.version -ne '1.6.0') { throw 'Visible window or version check failed' }
+            if (!$r.visible -or $r.version -ne '1.6.1') { throw 'Visible window or version check failed' }
             $p.Refresh()
             "Installed window initialized in $($sw.ElapsedMilliseconds) ms on hosted runner" | Tee-Object -FilePath startup-time.txt
             $dup=Start-Process $exe -Wait -PassThru
@@ -88,6 +88,13 @@ jobs:
           } finally {
             if (!$p.HasExited) { Stop-Process -Id $p.Id; $p.WaitForExit() }
           }
+          $safe=Join-Path $PWD 'safe-ready.json'
+          $p=Start-Process $exe -ArgumentList ('--safe-mode --ready-file "'+$safe+'"') -PassThru
+          $sw=[Diagnostics.Stopwatch]::StartNew()
+          try {
+            while (!(Test-Path $safe) -and !$p.HasExited -and $sw.Elapsed.TotalSeconds -lt 25) { Start-Sleep -Milliseconds 100 }
+            if ($p.HasExited -or !(Test-Path $safe) -or !(Get-Content $safe -Raw | ConvertFrom-Json).visible) { throw 'Safe mode did not open' }
+          } finally { if (!$p.HasExited) { Stop-Process -Id $p.Id; $p.WaitForExit() } }
           $p=Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
           if ($p.ExitCode -or (Test-Path $exe) -or (Test-Path $desktop) -or (Test-Path $menu)) { throw 'Uninstall failed' }
           $setup='installer/JARVIS-Standalone-Setup.exe'

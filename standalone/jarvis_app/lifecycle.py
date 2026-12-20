@@ -48,7 +48,7 @@ def set_startup(enabled):
 
 class Instance:
     """Windows mutex and OS-backed advisory lock on development hosts."""
-    def __init__(self, root):
+    def __init__(self, root, namespace="Desktop"):
         self.handle = None
         self.file = None
         self.already = False
@@ -59,7 +59,7 @@ class Instance:
             kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
             kernel.CreateMutexW.restype = wintypes.HANDLE
             kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-            self.handle = kernel.CreateMutexW(None, False, "Local\\JARVIS.Standalone.Desktop")
+            self.handle = kernel.CreateMutexW(None, False, "Local\\JARVIS.Standalone."+namespace)
             if not self.handle:
                 raise ctypes.WinError(ctypes.get_last_error())
             self.already = ctypes.get_last_error() == 183
@@ -81,21 +81,40 @@ class Instance:
             self.file.close()
             self.file = None
 
-def focus_existing():
+def focus_existing(safe_mode=False):
+    """Restore an existing window. Return False if the mutex owner has no window."""
     if os.name != "nt":
         return False
     import ctypes
-    user = ctypes.windll.user32
-    user.FindWindowW.restype = ctypes.c_void_p
-    user.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-    user.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    user.SetForegroundWindow.argtypes = [ctypes.c_void_p]
-    hwnd = user.FindWindowW(None, "JARVIS — Command Center")
-    if hwnd:
-        user.ShowWindow(hwnd, 9)
-        user.SetForegroundWindow(hwnd)
-        return True
-    return False
+    from ctypes import wintypes as w
+    user=ctypes.WinDLL("user32",use_last_error=True)
+    user.FindWindowW.restype=w.HWND
+    user.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
+    user.ShowWindow.argtypes=[w.HWND,ctypes.c_int]
+    user.SetForegroundWindow.argtypes=[w.HWND]
+    user.IsWindowVisible.argtypes=[w.HWND]
+    hwnd=user.FindWindowW(None,"JARVIS — Safe Mode" if safe_mode else "JARVIS — Command Center")
+    if not hwnd: return False
+    user.ShowWindow(hwnd,9)  # SW_RESTORE also reveals a withdrawn Tk window
+    user.SetForegroundWindow(hwnd)
+    return bool(user.IsWindowVisible(hwnd))
+
+def startup_notice(message):
+    if os.name=="nt":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None,message,"JARVIS startup",0x10)
+    else:
+        print(message,file=sys.stderr)
+
+def emergency_log(message):
+    """Best effort logging even when the normal logging setup fails."""
+    try:
+        root=data_root(); root.mkdir(parents=True,exist_ok=True)
+        with (root/"startup-emergency.log").open("a",encoding="utf-8") as f:
+            import datetime
+            f.write(str(datetime.datetime.now())+" "+message+"\n")
+    except OSError:
+        pass
 
 def window_geometry(root):
     """Fit the initial window to the usable work area, not over the taskbar."""
