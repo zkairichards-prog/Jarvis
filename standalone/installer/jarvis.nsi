@@ -1,7 +1,7 @@
 Unicode True
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
-Name "JARVIS 1.6.1"
+Name "JARVIS 1.6.2"
 OutFile "JARVIS-Standalone-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\JARVIS"
 RequestExecutionLevel user
@@ -46,7 +46,7 @@ Section "JARVIS desktop app (required)"
   CreateShortcut "$SMPROGRAMS\JARVIS\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\JARVIS.lnk" "$INSTDIR\JARVIS.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS.Standalone" "DisplayName" "JARVIS"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS.Standalone" "DisplayVersion" "1.6.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS.Standalone" "DisplayVersion" "1.6.2"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS.Standalone" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS.Standalone" "DisplayIcon" "$INSTDIR\JARVIS.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\JARVIS.Standalone" "UninstallString" '"$INSTDIR\Uninstall.exe"'

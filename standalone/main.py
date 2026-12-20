@@ -34,7 +34,11 @@ def ui_smoke(path):
             yield "reply."
     with tempfile.TemporaryDirectory() as d:
         root=tk.Tk()
-        app=App(root,Store(d),tray_enabled=False,model_factory=Fixture,auto_tick=False)
+        store=Store(d)
+        with store.db:
+            store.db.executemany("INSERT INTO settings VALUES (?,?)",
+                [("model",""),("vision_model","not-json"),("screen","null"),("web_tools","[]")])
+        app=App(root,store,tray_enabled=False,model_factory=Fixture,auto_tick=False)
         root.update()
         assert root.winfo_viewable()
         assert root.winfo_width()>=800 and root.winfo_height()>=560

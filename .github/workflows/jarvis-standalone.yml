@@ -79,7 +79,7 @@ jobs:
             while (!(Test-Path $ready) -and !$p.HasExited -and $sw.Elapsed.TotalSeconds -lt 25) { Start-Sleep -Milliseconds 100 }
             if ($p.HasExited -or !(Test-Path $ready)) { throw 'Desktop did not initialize' }
             $r=Get-Content $ready -Raw | ConvertFrom-Json
-            if (!$r.visible -or $r.version -ne '1.6.1') { throw 'Visible window or version check failed' }
+            if (!$r.visible -or $r.version -ne '1.6.2') { throw 'Visible window or version check failed' }
             $p.Refresh()
             "Installed window initialized in $($sw.ElapsedMilliseconds) ms on hosted runner" | Tee-Object -FilePath startup-time.txt
             $dup=Start-Process $exe -Wait -PassThru

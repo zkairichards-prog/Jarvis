@@ -1,5 +1,6 @@
 """Local transactional state, bounded retrieval and durable scheduled drafts."""
 import json
+import logging
 import re
 import sqlite3
 import time
@@ -38,7 +39,17 @@ class Store:
     def close(self): self.db.close()
     def get(self, key, default=None):
         row = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
-        return json.loads(row[0]) if row else default
+        if row is None: return default
+        try:
+            value=json.loads(row[0])
+            # Settings are typed by their caller's default. Reject wrong types,
+            # including bool for integer settings, without modifying the database.
+            if default is not None and type(value) is not type(default):
+                raise ValueError("Unexpected setting type")
+            return value
+        except (ValueError,TypeError,UnicodeError,RecursionError):
+            logging.warning("Invalid setting %s; using default (original retained)",key)
+            return default
 
     def set(self, key, value):
         with self.db:
