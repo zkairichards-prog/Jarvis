@@ -52,8 +52,8 @@ export async function searchText(pattern, dir, runner = run) {
 // failure says "Unable to find application", as macOS's open does.
 // Start-Process only finds programs on PATH or in App Paths; Store apps and per-user installs (Spotify, Roblox, #81)
 // are found by their Start menu name and started through shell:AppsFolder.
-const WIN_OPEN = "try { if ($env:ROAMIES_OPEN_APP) { Start-Process -FilePath $env:ROAMIES_OPEN_APP -ArgumentList ('\"' + $env:ROAMIES_OPEN + '\"') -ErrorAction Stop } else { Start-Process -FilePath $env:ROAMIES_OPEN -ErrorAction Stop } } catch { $e = $_; $n = $env:ROAMIES_OPEN; $a = $null; if (-not $env:ROAMIES_OPEN_APP -and $n -notmatch '[\\\\/:]') { $w = [WildcardPattern]::Escape($n); $all = @(Get-StartApps -ErrorAction SilentlyContinue); $a = $all | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if (-not $a) { $a = $all | Where-Object { $_.Name -like ($w + '*') } | Select-Object -First 1 }; if (-not $a) { $a = $all | Where-Object { $_.Name -like ('*' + $w + '*') } | Select-Object -First 1 } }; if ($a) { Start-Process -FilePath ('shell:AppsFolder\\' + $a.AppID) } else { [Console]::Error.WriteLine('Unable to find application: ' + $e.Exception.Message); exit 1 } }";
-export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_OPEN], { env: { ...process.env, ROAMIES_OPEN: target, ROAMIES_OPEN_APP: app } });
+const WIN_OPEN = "try { if ($env:JARVIS_OPEN_APP) { Start-Process -FilePath $env:JARVIS_OPEN_APP -ArgumentList ('\"' + $env:JARVIS_OPEN + '\"') -ErrorAction Stop } else { Start-Process -FilePath $env:JARVIS_OPEN -ErrorAction Stop } } catch { $e = $_; $n = $env:JARVIS_OPEN; $a = $null; if (-not $env:JARVIS_OPEN_APP -and $n -notmatch '[\\\\/:]') { $w = [WildcardPattern]::Escape($n); $all = @(Get-StartApps -ErrorAction SilentlyContinue); $a = $all | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if (-not $a) { $a = $all | Where-Object { $_.Name -like ($w + '*') } | Select-Object -First 1 }; if (-not $a) { $a = $all | Where-Object { $_.Name -like ('*' + $w + '*') } | Select-Object -First 1 } }; if ($a) { Start-Process -FilePath ('shell:AppsFolder\\' + $a.AppID) } else { [Console]::Error.WriteLine('Unable to find application: ' + $e.Exception.Message); exit 1 } }";
+export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_OPEN], { env: { ...process.env, JARVIS_OPEN: target, JARVIS_OPEN_APP: app } });
 // run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); handed over as a plain
 // argument, Node escaped its quotes as \" which cmd doesn't read, so any command with quotes in it broke.
 export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
@@ -148,12 +148,12 @@ const actionsOff = `File edits and commands are switched off. Tell the user to t
 
 // "hands": the bundled helper that captures one window or area and reads/controls other apps (hands/main.swift on
 // macOS, hands-win on Windows; same commands and JSON). A .mjs one (a test's fake) runs on this Node.
-const HANDS = process.env.ROAMIES_HANDS || '';
+const HANDS = process.env.JARVIS_HANDS || '';
 // On Linux the helper's window commands are Hyprland only. Without Hyprland, leave the helper's features off and
 // keep the app's own screenshots and the rest of the desktop working.
 // HANDS_OK: the hands tools are offered (on macOS always, so they can say what is missing; on Linux only on Hyprland).
 // CAN_RUN: the helper can be run right now. Every call below checks this one, so a Mac without the helper still gets
-// the "needs the Roamies app" answers and never runs an empty path.
+// the "needs the JARVIS app" answers and never runs an empty path.
 const HANDS_OK = (process.platform === 'darwin' || !!HANDS) && (process.platform !== 'linux' || !!process.env.HYPRLAND_INSTANCE_SIGNATURE);
 const CAN_RUN = !!HANDS && (process.platform !== 'linux' || !!process.env.HYPRLAND_INSTANCE_SIGNATURE);
 const runHands = (args, opts) => (HANDS.endsWith('.mjs') ? run(process.execPath, [HANDS, ...args], opts) : run(HANDS, args, opts));
@@ -164,7 +164,7 @@ async function launchApp(name, hands) {
   const n = String(name).trim();
   if (!['darwin', 'win32'].includes(process.platform) || !n || /[/\\:]/.test(n) || checkOpen(n, HOME).level === BLOCK) return false;
   // Opened only to act in it: in background mode (the default) it opens behind the user's app, not in front (macOS).
-  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...(process.env.ROAMIES_BG !== '0' ? ['-g'] : []), '-a', n]);
+  const r = process.platform === 'win32' ? await winOpen(n) : await run('open', [...(process.env.JARVIS_BG !== '0' ? ['-g'] : []), '-a', n]);
   if (r.err && /Unable to find application/i.test(r.stderr)) throw new Error(`There's no app called "${n}" on ${THIS_COMPUTER} (not installed, or it has another name). Don't look for it another way; say so and carry on with the rest.`);
   if (r.err) return false;
   for (let i = 0; i < 30; i++) {
@@ -331,8 +331,8 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
-  // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'JARVIS isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {} }) {
+  // Relative paths (and run_command) start in workdir: ~/JARVIS for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
   let axNudged = 0;
@@ -364,7 +364,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     };
   }
   async function hands(...args) {
-    if (!CAN_RUN) throw new Error('This needs the Roamies app.');
+    if (!CAN_RUN) throw new Error('This needs the JARVIS app.');
     // Acting in an app may take the real cursor: meanwhile clicks go through the overlay, even where the Sidekick or
     // its bubble sits on the spot being clicked. Window commands move or focus things too; the read-only ones don't.
     const wmAction = args[0] === 'wm' ? (() => { try { return JSON.parse(args[1]).action; } catch { return null; } })() : null;
@@ -386,7 +386,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       if (process.platform === 'darwin' && /Accessibility/i.test(res.error ?? '')) {
         // Open the exact Settings pane (once a minute at most) so the fix is one click away.
         if (Date.now() - axNudged > 60_000) { axNudged = Date.now(); openUrl('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); }
-        throw new Error('Accessibility is off for Roamies, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on Roamies there, then ask again. Tell the user exactly that, briefly.');
+        throw new Error('Accessibility is off for JARVIS, so I can\'t read or control other apps yet. I just opened System Settings → Privacy & Security → Accessibility: switch on JARVIS there, then ask again. Tell the user exactly that, briefly.');
       }
       throw new Error(res.error || 'That did not work.');
     }
@@ -423,7 +423,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // The helper's screenshot: one window or app (even behind others), or the screen; shrunk by the helper itself.
   async function handsShot(file, t) {
     const spec = t === 'screen' || t === 'front' || t.startsWith('window:') ? t : `app:${t}`;
-    // Shot straight away, with nothing played on screen (the Roamie only shows a "looking" tag).
+    // Shot straight away, with nothing played on screen (the JARVIS only shows a "looking" tag).
     // 1568 px is Claude's own cap; a bigger image gets shrunk again and its coordinates drift. The helper shrinks it
     // itself and says the final size; an older helper doesn't, so sips does it here.
     const res = await hands('capture', file, spec, '1568');
@@ -454,20 +454,20 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       // file path passed by environment variable so odd characters in it can't break the script.
       const ps = [
         'Add-Type -AssemblyName System.Windows.Forms,System.Drawing',
-        "Add-Type -Name D -Namespace RoamiesWin -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
-        '[RoamiesWin.D]::SetProcessDPIAware() | Out-Null',
+        "Add-Type -Name D -Namespace JARVISWin -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();'",
+        '[JARVISWin.D]::SetProcessDPIAware() | Out-Null',
         '$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
         '$i=New-Object System.Drawing.Bitmap $b.Width,$b.Height',
         '[System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)',
         '$s=[Math]::Min(1.0,1568.0/[Math]::Max($b.Width,$b.Height))',
         '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
         "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
-        '$o.Save($env:ROAMIES_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
+        '$o.Save($env:JARVIS_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
         // Physical size, the image size and the screen's scale, so draw can turn its pixels into overlay points.
         "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96))",
       ].join(';');
       // -EncodedCommand (UTF-16LE base64): no quoting for Windows' command line to mangle.
-      const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, ROAMIES_SHOT: file } });
+      const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, JARVIS_SHOT: file } });
       if (r.err) throw new Error('Screen capture failed.');
       const [pw, ph, iw, ih, sc] = r.stdout.trim().split(/\s+/).map(Number);
       const scale = pointScale();
@@ -603,7 +603,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         return (await hands('ocr-find', where, String(find), 'all').catch(() => null))?.matches ?? [];
       },
       async findText(find) {
-        if (!CAN_RUN) throw new Error('Finding words on screen needs the Roamies app; take a screenshot and give x, y instead.');
+        if (!CAN_RUN) throw new Error('Finding words on screen needs the JARVIS app; take a screenshot and give x, y instead.');
         // Text read off the screen: one match, or where each of several is, so the right one can be picked with within.
         const readOne = async () => {
           const all = await this.textAll(find);
@@ -628,7 +628,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         }
       },
       async id(n) {
-        if (!CAN_RUN) throw new Error('read_window ids need the Roamies app; give x, y from a screenshot instead.');
+        if (!CAN_RUN) throw new Error('read_window ids need the JARVIS app; give x, y from a screenshot instead.');
         live ??= await liveControls(spec);
         const c = live(n);
         if (c.offscreen) throw new Error(`"${c.label || c.role}" is further down the page. Use its text instead; that scrolls to it.`);
@@ -702,7 +702,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       else if (m.kind === 'open') { await tools.find((x) => x.name === 'open').execute({ target: m.url }); }
       else if (m.kind === 'handoff') onHandoff(m.task || m.text || m.label || 'a task');
       else if (m.kind === 'type') {
-        if (!CAN_RUN) throw new Error('Typing into apps needs the Roamies app.');
+        if (!CAN_RUN) throw new Error('Typing into apps needs the JARVIS app.');
         const src = m.at.src, app = t === 'front' || t === 'screen' ? {} : { app: t };
         const steps = src.text != null ? [{ do: 'fill', field: src.text, text: m.text }]
           : src.id != null ? [{ do: 'click', id: m.at.live }, { do: 'type', text: m.text }]
@@ -723,7 +723,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     const id = ctx.toolCallId, edits = args.edit ?? [], notes = [], said = [];
     // Clicks and hovers in other apps can't be seen here (Wayland): the beats play one after another instead.
     const beats = (args.beats ?? []).map((b) => (POINTER_OK || !b.wait ? b : { ...b, wait: undefined }));
-    if (beats.some((b, i) => b !== (args.beats ?? [])[i])) notes.push("This desktop doesn't let Roamies see clicks in other apps, so the beats played one after another instead of waiting for clicks.");
+    if (beats.some((b, i) => b !== (args.beats ?? [])[i])) notes.push("This desktop doesn't let JARVIS see clicks in other apps, so the beats played one after another instead of waiting for clicks.");
     for (const e of edits) if (e.do !== 'clear' && !parts.has(e.part)) throw new Error(`There's no ${e.part} on screen now${parts.ids.length ? ` (there is: ${parts.describe()})` : ' (nothing is drawn)'}. Draw it again instead.`);
     // A new drawing in a later request replaces the old one (cards too), unless it's editing what's there or keeps
     // the cards (the user asked to keep them up, #113).
@@ -862,7 +862,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     },
     {
       name: 'pin_avatar',
-      description: "Keep the Roamie in one place on the screen instead of letting it follow the cursor and roam: 'stay in the top right' means {corner:'top-right'}. corner: top-left, top-right, bottom-left, bottom-right or center (add margin for the gap from the edge, default 14). Or put it anywhere with x and y in screen pixels. release: true frees it to follow the cursor again. It stays pinned until moved or released, including across restarts.",
+      description: "Keep the JARVIS in one place on the screen instead of letting it follow the cursor and roam: 'stay in the top right' means {corner:'top-right'}. corner: top-left, top-right, bottom-left, bottom-right or center (add margin for the gap from the edge, default 14). Or put it anywhere with x and y in screen pixels. release: true frees it to follow the cursor again. It stays pinned until moved or released, including across restarts.",
       parameters: z.object({
         corner: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center']).optional(),
         x: z.number().optional(), y: z.number().optional(), margin: z.number().optional(), release: z.boolean().optional(),
@@ -871,14 +871,14 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         if (release) {
           saveAvatarPin(null);
           ui({ kind: 'avatar_pin', release: true });
-          return 'The Roamie is free again: it follows the cursor and roams the screen.';
+          return 'The JARVIS is free again: it follows the cursor and roams the screen.';
         }
         if (!corner && !Number.isFinite(x) && !Number.isFinite(y)) throw new Error('Give a corner (top-right, bottom-left, ...) or x and y in screen pixels.');
         const pin = { corner: corner ?? null, x: Number.isFinite(x) ? Math.round(x) : null, y: Number.isFinite(y) ? Math.round(y) : null, margin: Number.isFinite(margin) ? Math.round(margin) : null };
         saveAvatarPin(pin);
         ui({ kind: 'avatar_pin', ...pin });
         const where = pin.corner ? pin.corner.replace('-', ' ') : `${pin.x ?? 'the middle'}, ${pin.y ?? 'the middle'}`;
-        return `Pinned the Roamie to ${where}. It stays there until you move or release it.`;
+        return `Pinned the JARVIS to ${where}. It stays there until you move or release it.`;
       },
     },
     // The hands helper's tools: on macOS always (they explain what's missing), elsewhere when the helper is there.
@@ -1050,7 +1050,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     ] : []),
     {
       name: 'draw',
-      description: `Draw on the user's screen while you talk: your Roamie becomes a cursor and draws each beat's marks while its line is spoken and captioned. One call holds a whole explanation or walkthrough; up to 12 beats, 40 marks each.
+      description: `Draw on the user's screen while you talk: your JARVIS becomes a cursor and draws each beat's marks while its line is spoken and captioned. One call holds a whole explanation or walkthrough; up to 12 beats, 40 marks each.
 beats [{say, marks, wait?}]: say is one line under 20 words, and your reply after draw never repeats or rephrases it (no restating the steps). 1 to 4 marks a beat, in the order you mention them. A mark is a kind plus that kind's fields below.
 Places (at, to, tie), best first: {text}: exact words on screen, in any text, image or canvas, even one character (case-sensitive); it scrolls there, target 'screen' searches every app, every: true marks each place it appears, within {x, y, w, h} keeps to one area. {id} from read_window, for controls without words. {x, y, w, h}: a thing's centre and size in pixels of your latest screenshot, for icons and shapes (a close guess is fitted to what's there).
 Screen: target (a control to click), ring (one thing to notice; r: corner radius), point (a small spot or icon), frame (a region), underline or strike (key or outdated words), check, cross, num (step order), label (text beside something; any mark takes label), connect (at → to; flow: true runs moving dots), trace (points: an odd-shaped group), scroll (dir), spotlight (one thing above all, sparingly), hover (with wait 'hover'), write (text, size: big words).

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 if (process.platform !== 'linux') { console.log('hands linux tests: skipped (Linux only)'); process.exit(0); }
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-hands-linux-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-hands-linux-test-'));
 const log = path.join(dir, 'calls.jsonl'), fake = path.join(dir, 'hands.mjs');
 fs.writeFileSync(fake, `import fs from 'node:fs'; const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
@@ -26,7 +26,7 @@ if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1
 if (a[0] === 'locate') o = { ok: true, window: win };
 console.log(JSON.stringify(o));
 `);
-process.env.ROAMIES_HANDS = fake;
+process.env.JARVIS_HANDS = fake;
 process.env.HYPRLAND_INSTANCE_SIGNATURE = 'test';
 
 const { createTools } = await import('../tools.mjs');

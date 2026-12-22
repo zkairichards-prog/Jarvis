@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const read = (f) => readFileSync(new URL(`../../../roamies/${f}`, import.meta.url), 'utf8');
+const read = (f) => readFileSync(new URL(`../../../jarvis/${f}`, import.meta.url), 'utf8');
 const host = read('host.js'), agent = read('agent.js');
 const done = host.slice(host.indexOf("case 'done': {"), host.indexOf("case 'error':"));
 assert.match(done, /if \(notchOn\(\)\) N\(\)\.done\(\{ speech: e\.speech, \.\.\.\(onRate \? \{ rate: onRate \} : \{\}\) \}\);/, 'the capsule still gets the rating');

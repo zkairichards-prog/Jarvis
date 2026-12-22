@@ -1,4 +1,4 @@
-// pin_avatar: the tool that keeps the Roamie in one spot. It saves the pin for the next start and tells the
+// pin_avatar: the tool that keeps the JARVIS in one spot. It saves the pin for the next start and tells the
 // overlay where it went. Run: npm test
 import assert from 'node:assert/strict';
 import { createTools } from '../tools.mjs';

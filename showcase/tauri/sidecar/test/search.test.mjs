@@ -24,7 +24,7 @@ for (const code of ['ENOENT', 'EACCES']) {
   await assert.rejects(searchText('(', '/d', f.runner), /Unmatched/, 'a grep error is an error too'); }
 
 // The real thing, with whichever of rg and grep is installed.
-const dir = mkdtempSync(path.join(os.tmpdir(), 'roamies-search-'));
+const dir = mkdtempSync(path.join(os.tmpdir(), 'jarvis-search-'));
 const tool = (await searchText('x', dir).then(() => true, (e) => !/neither rg nor grep/.test(e.message)));
 try {
   if (!tool) throw Object.assign(new Error('skip'), { skip: true });

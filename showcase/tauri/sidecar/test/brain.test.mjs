@@ -86,7 +86,7 @@ console.log('brain tests: passed');
 // Feedback: short praise or a correction rates the last answer; requests, declines and "stop" don't.
 {
   const { feedbackOf, shouldLearn } = await import('../brain.mjs');
-  for (const t of ['good job', 'Perfect!', 'that worked, thanks', 'exactly', 'Nice one 👍', 'great work roamies', "that's it!", 'wow, perfect', 'well done, cheers']) assert.equal(feedbackOf(t), 'good', t);
+  for (const t of ['good job', 'Perfect!', 'that worked, thanks', 'exactly', 'Nice one 👍', 'great work jarvis', "that's it!", 'wow, perfect', 'well done, cheers']) assert.equal(feedbackOf(t), 'good', t);
   for (const t of ["no, that's wrong", "that's wrong, use Chrome", 'it didn\'t work', 'wrong file', 'not what I asked for', 'undo that, wrong one']) assert.equal(feedbackOf(t), 'wrong', t);
   for (const t of ['great, now do March', 'perfect, can you also email it to Sam?', 'thanks!', 'no thanks', "nope, that's all", 'stop', 'undo that', 'what is good to eat', 'open Safari', '', 'good job '.repeat(10)]) assert.equal(feedbackOf(t), null, t);
   assert.ok(!shouldLearn({ okTools: 2 }), 'two tools: too short without praise');

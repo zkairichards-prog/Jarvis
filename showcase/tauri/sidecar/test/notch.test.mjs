@@ -1,5 +1,5 @@
 // The notch capsule (#86): off unless picked, only on a Mac with a notched screen (notch.mjs), and in the overlay
-// (showcase/roamies/notch.js) it takes clicks only with something to act on and tells screen readers the whole reply
+// (showcase/jarvis/notch.js) it takes clicks only with something to act on and tells screen readers the whole reply
 // once, not every streamed word. Run: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -42,9 +42,9 @@ const ctx = {
   requestAnimationFrame: (f) => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: noop, setTimeout: (f) => { timers.push(f); return 0; }, clearTimeout: noop,
   getComputedStyle: () => ({}),
 };
-ctx.window.Roamie = { safe: { top: 38, notch: { x: 666, w: 180, h: 38 } }, wake: noop };
-vm.runInNewContext(fs.readFileSync(new URL('../../../roamies/notch.js', import.meta.url), 'utf8'), ctx);
-const R = ctx.window.Roamie;
+ctx.window.JARVIS = { safe: { top: 38, notch: { x: 666, w: 180, h: 38 } }, wake: noop };
+vm.runInNewContext(fs.readFileSync(new URL('../../../jarvis/notch.js', import.meta.url), 'utf8'), ctx);
+const R = ctx.window.JARVIS;
 const sr = els.find((e) => e.className === 'nc-sr');
 const flush = () => { while (timers.length) timers.shift()(); };
 const capsule = els.find((e) => e.className?.startsWith?.('nc '));
@@ -190,7 +190,7 @@ R.notch.close(); flush(); frames();
   R.notch.fail('stopped');
   assert.equal(rate.hidden, true);
 }
-// Launch and summon with the capsule on: it says hi itself (the Roamie no longer pops out by the cursor), and never
+// Launch and summon with the capsule on: it says hi itself (the JARVIS no longer pops out by the cursor), and never
 // over a reply or a question already in it.
 R.notch.close(); flush(); frames();
 {
@@ -245,13 +245,13 @@ for (const linux of [false, true]) {
   els.length = 0;
   const c = {
     ...ctx, matchMedia: () => ({ matches: false, addEventListener: noop }),
-    window: { ...(linux ? { ROAMIE_LINUX: 'x11' } : {}), Roamie: { safe: { top: 30 }, wake: noop } },
+    window: { ...(linux ? { JARVIS_LINUX: 'x11' } : {}), JARVIS: { safe: { top: 30 }, wake: noop } },
   };
-  vm.runInNewContext(fs.readFileSync(new URL('../../../roamies/notch.js', import.meta.url), 'utf8'), c);
+  vm.runInNewContext(fs.readFileSync(new URL('../../../jarvis/notch.js', import.meta.url), 'utf8'), c);
   const cap = els.find((e) => e.className?.startsWith?.('nc '));
-  c.window.Roamie.notch.enabled = true;
-  c.window.Roamie.notch.style = 'drop';
-  c.window.Roamie.notch.hello();
+  c.window.JARVIS.notch.enabled = true;
+  c.window.JARVIS.notch.style = 'drop';
+  c.window.JARVIS.notch.hello();
   assert.equal(cap.classList.contains('liquid'), !linux, linux ? 'no liquid pour on Linux' : 'the liquid pour elsewhere');
 }
 console.log('notch tests: passed');

@@ -1,4 +1,4 @@
-// Voice helper for Roamies on Windows and Linux: the twin of voice/main.swift, with the same JSON lines in and out.
+// Voice helper for JARVIS on Windows and Linux: the twin of voice/main.swift, with the same JSON lines in and out.
 // Watches the talk chord (GetAsyncKeyState on Windows, the X server on Linux X11 sessions; neither needs a
 // permission), records the default microphone and
 // transcribes on this PC with NVIDIA Parakeet TDT 0.6B v3 (int8 ONNX via parakeet-rs). Parakeet isn't a
@@ -6,19 +6,19 @@
 // Hold the chord = push-to-talk (release sends). Quick tap = hands-free (ends on a pause or another tap).
 // While the chord is held, moving the cursor round something circles it (ink.rs); the circled area goes out with
 // what was said, as on macOS (Windows only). On Wayland no app can watch the keyboard, so there {"cmd":"toggle"}
-// (sent for `roamies --talk`, which people bind to a key) starts a take, and sends it when it comes again or on a
+// (sent for `jarvis --talk`, which people bind to a key) starts a take, and sends it when it comes again or on a
 // pause. With the wake word on, the mic stays open between takes and each thing said is read once, on this PC, for
-// "Hey Roamies" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
+// "Hey JARVIS" (wake.rs); hearing it starts a hands-free take. Exits when stdin closes.
 //
-// roamies-voice --model <dir> [--chord control,option]   normal use (Roamies starts it)
-// roamies-voice … --ort <library>                          ONNX Runtime to load (default: the one beside this helper,
+// jarvis-voice --model <dir> [--chord control,option]   normal use (JARVIS starts it)
+// jarvis-voice … --ort <library>                          ONNX Runtime to load (default: the one beside this helper,
 //                                                         or ORT_DYLIB_PATH; fetch-onnxruntime.sh puts it in place)
-// roamies-voice --test-ort                                loads ONNX Runtime and runs a tiny model: {"type":"ort",…}
-// roamies-voice --perms                                   prints {"type":"perms","mic":…}
-// roamies-voice --devices                                 prints {"type":"devices",…}: every mic, the default, formats
-// roamies-voice --model <dir> --transcribe <wav>          dev: transcribe a file and exit
-// roamies-voice --model <dir> --test-audio <wav>          dev: a file stands in for the mic ({"cmd":"listen"} starts)
-// roamies-voice --model <dir> --test-audio <wav> --wake   dev: the same with the wake word on, so "Hey Roamies" starts
+// jarvis-voice --test-ort                                loads ONNX Runtime and runs a tiny model: {"type":"ort",…}
+// jarvis-voice --perms                                   prints {"type":"perms","mic":…}
+// jarvis-voice --devices                                 prints {"type":"devices",…}: every mic, the default, formats
+// jarvis-voice --model <dir> --transcribe <wav>          dev: transcribe a file and exit
+// jarvis-voice --model <dir> --test-audio <wav>          dev: a file stands in for the mic ({"cmd":"listen"} starts)
+// jarvis-voice --model <dir> --test-audio <wav> --wake   dev: the same with the wake word on, so "Hey JARVIS" starts
 //                                                         a take (tests/wake_e2e.rs runs it on a spoken recording)
 
 mod audio;
@@ -49,7 +49,7 @@ pub fn log(s: &str) {
     eprintln!("[voice] {s}");
 }
 
-/// The error the app shows when the microphone can't be used; `reason` picks what the Roamie says.
+/// The error the app shows when the microphone can't be used; `reason` picks what the JARVIS says.
 fn mic_error(e: &MicError) -> Value {
     json!({ "type": "error", "code": "no_input", "reason": e.reason, "message": e.detail })
 }
@@ -244,7 +244,7 @@ struct Voice {
     final_until: Option<f64>,
     test_audio: Option<PathBuf>,
     ink: ink::Ink,
-    // Wake word: on in settings; held off while Roamies answers and speaks; resting just after a take.
+    // Wake word: on in settings; held off while JARVIS answers and speaks; resting just after a take.
     wake_on: bool,
     wake_hold: bool,
     wake: wake::WakeWord,
@@ -674,7 +674,7 @@ impl Voice {
         self.show_listening("handsfree", now);
     }
 
-    /// The talk shortcut where the keys can't be watched (`roamies --talk`): the first one starts listening
+    /// The talk shortcut where the keys can't be watched (`jarvis --talk`): the first one starts listening
     /// hands-free, the next one sends what was said (so does a pause).
     fn toggle(&mut self) {
         match self.phase {
@@ -688,7 +688,7 @@ impl Voice {
         }
     }
 
-    /// Roamies saw its show/hide shortcut: that chord press was a shortcut, not a request to talk.
+    /// JARVIS saw its show/hide shortcut: that chord press was a shortcut, not a request to talk.
     fn external_cancel(&mut self) {
         if matches!(self.phase, Phase::Armed | Phase::Holding | Phase::HandsFree) {
             self.cancel();
@@ -715,7 +715,7 @@ impl Voice {
 
     fn set_wake_hold(&mut self, on: bool) {
         if self.wake_on && on != self.wake_hold {
-            log(if on { "wake: paused while Roamies answers" } else { "wake: resumed" });
+            log(if on { "wake: paused while JARVIS answers" } else { "wake: resumed" });
         }
         self.wake_hold = on;
         if on {
@@ -844,7 +844,7 @@ impl Voice {
         self.show_listening("wake", now);
     }
 
-    /// Returns true when Roamies has gone (stdin closed) and the helper should exit.
+    /// Returns true when JARVIS has gone (stdin closed) and the helper should exit.
     fn handle(&mut self, ev: Ev) -> bool {
         match ev {
             Ev::Cmd(msg) => match msg.get("cmd").and_then(Value::as_str) {
@@ -866,9 +866,9 @@ impl Voice {
                 Some("wake") => self.set_wake(msg.get("on").and_then(Value::as_bool) == Some(true)),
                 Some("wake_name") => {
                     let ok = self.wake.set_name(msg.get("word").and_then(Value::as_str));
-                    log(if !ok { "wake name refused" } else if self.wake.custom().is_some() { "wake name: custom" } else { "wake name: Roamies" });
+                    log(if !ok { "wake name refused" } else if self.wake.custom().is_some() { "wake name: custom" } else { "wake name: JARVIS" });
                 }
-                // Roamies is answering or speaking: don't listen for the phrase (it mustn't wake itself).
+                // JARVIS is answering or speaking: don't listen for the phrase (it mustn't wake itself).
                 Some("wake_hold") => self.set_wake_hold(msg.get("on").and_then(Value::as_bool) == Some(true)),
                 Some("chord") => {
                     let mods: Vec<String> = msg.get("mods").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
@@ -1009,7 +1009,7 @@ mod tests {
     // A Voice with a stand-in engine (the test reads its jobs) and a short WAV in place of the microphone.
     fn voice() -> (Voice, Receiver<Job>, PathBuf) {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let wav = std::env::temp_dir().join(format!("roamies-voice-test-{}-{}.wav", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let wav = std::env::temp_dir().join(format!("jarvis-voice-test-{}-{}.wav", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let spec = hound::WavSpec { channels: 1, sample_rate: RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
         let mut w = hound::WavWriter::create(&wav, spec).expect("test wav");
         for i in 0..RATE / 2 {
@@ -1190,13 +1190,13 @@ mod tests {
         assert_eq!(v.phase, Phase::Wake);
         assert!(v.source.is_some(), "the mic is open for the phrase");
         let job = heard_something(&mut v, &jobs);
-        v.handle(Ev::Text { take: job.take, text: "Hey Roamies, what time".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "Hey JARVIS, what time".into(), last: false, wake: true });
         assert_eq!(v.phase, Phase::HandsFree);
         assert!(v.woke);
         assert_eq!(v.best, "what time");
         assert!(v.source.is_some(), "the same mic carries on into the take");
         // Live reads cover the phrase too; it comes off, also when a later reading of it no longer matches.
-        v.on_text(v.take, "Hey Roamies, what time is it".into(), false);
+        v.on_text(v.take, "Hey JARVIS, what time is it".into(), false);
         assert_eq!(v.best, "what time is it");
         v.toggle();
         v.tail_until = Some(0.0);
@@ -1221,7 +1221,7 @@ mod tests {
         wake_cmd(&mut v, "wake", true);
         v.tick();
         let job = heard_something(&mut v, &jobs);
-        v.handle(Ev::Text { take: job.take, text: "so I told him hey Roamies".into(), last: false, wake: true });
+        v.handle(Ev::Text { take: job.take, text: "so I told him hey JARVIS".into(), last: false, wake: true });
         assert_eq!(v.phase, Phase::Wake, "not at the start: no take");
         assert!(!v.wake_reading);
         // Once it's quiet, the next thing said gets its own read; meanwhile only the last moment of sound is kept.
@@ -1242,8 +1242,8 @@ mod tests {
         let job = heard_something(&mut v, &jobs);
         wake_cmd(&mut v, "wake_hold", true);
         assert_eq!(v.phase, Phase::Idle);
-        assert!(v.source.is_none(), "the mic is off while Roamies answers");
-        v.handle(Ev::Text { take: job.take, text: "Hey Roamies".into(), last: false, wake: true });
+        assert!(v.source.is_none(), "the mic is off while JARVIS answers");
+        v.handle(Ev::Text { take: job.take, text: "Hey JARVIS".into(), last: false, wake: true });
         v.tick();
         assert_eq!(v.phase, Phase::Idle, "the read that was under way doesn't wake it");
         wake_cmd(&mut v, "wake_hold", false);

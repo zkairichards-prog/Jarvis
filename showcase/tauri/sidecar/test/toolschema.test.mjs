@@ -81,8 +81,8 @@ console.log('tool schema ok');
 }
 
 // Regression: a YouTube search typed into the search box failed and re-ran the old search; the search URL works.
-// act_in_app is there on macOS, and elsewhere when the hands helper is (ROAMIES_HANDS).
-const handsOk = (process.platform === 'darwin' || !!process.env.ROAMIES_HANDS) && (process.platform !== 'linux' || !!process.env.HYPRLAND_INSTANCE_SIGNATURE);
+// act_in_app is there on macOS, and elsewhere when the hands helper is (JARVIS_HANDS).
+const handsOk = (process.platform === 'darwin' || !!process.env.JARVIS_HANDS) && (process.platform !== 'linux' || !!process.env.HYPRLAND_INSTANCE_SIGNATURE);
 assert.equal(tools.some((t) => t.name === 'act_in_app'), handsOk, 'act_in_app follows the helper');
 if (process.platform === 'darwin') {
   const actInApp = tools.find((t) => t.name === 'act_in_app').description;

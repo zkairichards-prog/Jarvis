@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createUsageLog, dayKey } from '../usage.mjs';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-usage-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-usage-test-'));
 const file = path.join(dir, 'usage.jsonl');
 const now = new Date('2026-11-23T12:00:00').getTime();
 const DAY = 864e5;

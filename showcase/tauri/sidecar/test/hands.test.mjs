@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 if (!['darwin', 'win32'].includes(process.platform)) { console.log('hands tests: skipped (macOS and Windows only)'); process.exit(0); }
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-hands-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-hands-test-'));
 // A .mjs helper runs on this Node (tools.mjs), so the same fake works on Windows.
 const log = path.join(dir, 'calls.jsonl'), fake = path.join(dir, 'hands.mjs');
 fs.writeFileSync(fake, `import fs from 'node:fs'; const a = process.argv.slice(2);
@@ -15,7 +15,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 const swap = ${JSON.stringify(path.join(dir, 'front.json'))};
 const win = fs.existsSync(swap) ? JSON.parse(fs.readFileSync(swap, 'utf8')) : { id: 7, app: 'TextEdit', title: 'notes.txt', bounds: [0, 0, 800, 600] };
 let o = { ok: true, window: win };
-if (a[0] === 'act') { const p = JSON.parse(a[1]); o = p.app === 'NoSuchAppRoamiesTest' ? { ok: false, error: 'No matching window is open.' } : { ok: true, done: p.steps.map((s) => s.do), window: win }; }
+if (a[0] === 'act') { const p = JSON.parse(a[1]); o = p.app === 'NoSuchAppJARVISTest' ? { ok: false, error: 'No matching window is open.' } : { ok: true, done: p.steps.map((s) => s.do), window: win }; }
 // Live progress on stderr, as the real helpers write it: where each step lands, what it types, when it takes the cursor.
 if (a[0] === 'act' && JSON.parse(a[1]).app === 'HopTest') {
   for (const d of [{ ev: 'start', window: win, steps: 3 }, { ev: 'step', i: 0, do: 'click', label: 'Save', bounds: [100, 200, 80, 24] }, { ev: 'step', i: 1, do: 'key', label: 'cmd+a' },
@@ -29,7 +29,7 @@ if (a[0] === 'front') { if (win.slowFront) { const t = Date.now(); while (Date.n
 if (a[0] === 'capture') { fs.writeFileSync(a[1], 'x'); o = { ok: true, file: a[1], window: win, pixels: [800, 600] }; }
 console.log(JSON.stringify(o));
 `);
-process.env.ROAMIES_HANDS = fake;
+process.env.JARVIS_HANDS = fake;
 const { createTools } = await import('../tools.mjs');
 const noop = async () => {};
 const { tools } = createTools({ allowActions: () => true, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test' });
@@ -90,8 +90,8 @@ assert.equal(calls().find((c) => c[0] === 'capture').length, 4, 'no preview thum
 }
 
 // An app that isn't installed: one clear answer instead of "No matching window".
-await assert.rejects(tool('act_in_app').execute({ target: 'NoSuchAppRoamiesTest', steps: [{ do: 'key', key: 'return' }] }, ctx), /no app called "NoSuchAppRoamiesTest"/);
-await assert.rejects(tool('open').execute({ target: 'NoSuchAppRoamiesTest' }, ctx), /no app called "NoSuchAppRoamiesTest"/);
+await assert.rejects(tool('act_in_app').execute({ target: 'NoSuchAppJARVISTest', steps: [{ do: 'key', key: 'return' }] }, ctx), /no app called "NoSuchAppJARVISTest"/);
+await assert.rejects(tool('open').execute({ target: 'NoSuchAppJARVISTest' }, ctx), /no app called "NoSuchAppJARVISTest"/);
 
 // #159: steps sent as JSON text, or a single step, are read as the list; a missing file (path or file:// link) says so.
 {
@@ -118,14 +118,14 @@ await assert.rejects(tool('open').execute({ target: 'NoSuchAppRoamiesTest' }, ct
   assert.equal(why.success, false);
   assert.doesNotMatch(JSON.stringify(why.error.issues), /too_big|characters/);
   assert.throws(() => params.parse({ target: 'X', steps: [] }), /too_small|>=1/);
-  const gone = path.join(path.dirname(fileURLToPath(import.meta.url)), 'roamies-test-no-such-page.html'); // the run's HOME is a temp folder, which open refuses
+  const gone = path.join(path.dirname(fileURLToPath(import.meta.url)), 'jarvis-test-no-such-page.html'); // the run's HOME is a temp folder, which open refuses
   await assert.rejects(tool('open').execute({ target: gone }, ctx), /nothing at .*no such file/);
   await assert.rejects(tool('open').execute({ target: pathToFileURL(gone).href }, ctx), /nothing at .*no such file/);
 }
 
 // A bare web address opens as a link (in the app asked for), not as an app called "example.com".
-const opened = await tool('open').execute({ target: 'example.invalid-tld-roamies.test', app: 'NoSuchAppRoamiesTest' }, ctx).catch((e) => String(e.message));
-assert.match(opened, /no app called "NoSuchAppRoamiesTest"/, 'treated as a link opened in the named app');
+const opened = await tool('open').execute({ target: 'example.invalid-tld-jarvis.test', app: 'NoSuchAppJARVISTest' }, ctx).catch((e) => String(e.message));
+assert.match(opened, /no app called "NoSuchAppJARVISTest"/, 'treated as a link opened in the named app');
 
 // draw: a walkthrough waits for each click, and each next step is looked up only after it (the screen has changed).
 {
@@ -284,7 +284,7 @@ assert.match(opened, /no app called "NoSuchAppRoamiesTest"/, 'treated as a link 
   await t.find((x) => x.name === 'act_in_app').execute({ target: 'TextEdit', steps: [{ do: 'key', key: 'return' }] }, ctx);
   assert.deepEqual(seen, [{ on: true, acted: false }, { on: false, acted: true }], 'click-through on before acting, off after');
   seen.length = 0;
-  await t.find((x) => x.name === 'act_in_app').execute({ target: 'NoSuchAppRoamiesTest', steps: [{ do: 'key', key: 'return' }] }, ctx).catch(() => {});
+  await t.find((x) => x.name === 'act_in_app').execute({ target: 'NoSuchAppJARVISTest', steps: [{ do: 'key', key: 'return' }] }, ctx).catch(() => {});
   assert.equal(seen.at(-1)?.on, false, 'click-through released after a failed act');
 }
 
@@ -323,7 +323,7 @@ assert.match(opened, /no app called "NoSuchAppRoamiesTest"/, 'treated as a link 
   await graph();
   // An app that doesn't exist, so the test never opens a real browser tab (it did, on every run): the drawing goes
   // as soon as the open is attempted.
-  await tool('open').execute({ target: 'https://example.invalid-tld-roamies.test', app: 'NoSuchAppRoamiesTest' }).catch(() => {});
+  await tool('open').execute({ target: 'https://example.invalid-tld-jarvis.test', app: 'NoSuchAppJARVISTest' }).catch(() => {});
   assert.equal(made.ink.describe(), '', 'so does opening a page');
   // A walkthrough waiting for a click: that click is the step, not the screen going away.
   made.nextTurn(); hold = true;

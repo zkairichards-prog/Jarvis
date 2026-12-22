@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux hands helper for Roamies: see one window or app, read its controls, work them.
+"""Linux hands helper for JARVIS: see one window or app, read its controls, work them.
 
 Speaks the same command language as hands/main.swift and hands-win:
   windows | front | locate <target> | capture <out> <target> [max] [thumb thumbMax]
@@ -58,9 +58,9 @@ def clients():
     return [c for c in (hypr("clients") or []) if c.get("mapped", True)]
 
 
-def is_roamies(app, title=""):
+def is_jarvis(app, title=""):
     a = (app or "").lower()
-    return a in ("roamies", "roamies-overlay") or (title or "").lower().startswith("roamies")
+    return a in ("jarvis", "jarvis-overlay") or (title or "").lower().startswith("jarvis")
 
 
 def exe_for(pid):
@@ -96,8 +96,8 @@ def norm_uuid(u):
 
 
 def zen_recovery():
-    # ROAMIES_ZEN_PROFILE points at a test profile, so testing never reads or acts on the live browser's store.
-    env = os.environ.get("ROAMIES_ZEN_PROFILE")
+    # JARVIS_ZEN_PROFILE points at a test profile, so testing never reads or acts on the live browser's store.
+    env = os.environ.get("JARVIS_ZEN_PROFILE")
     if env:
         p = os.path.join(os.path.expanduser(env), "sessionstore-backups", "recovery.jsonlz4")
         if os.path.exists(p):
@@ -606,21 +606,21 @@ def win_info(c, front_pid=None):
 
 
 def visible_clients():
-    cs = [c for c in clients() if not is_roamies(c.get("class"), c.get("title")) and c.get("size", [0, 0])[0] > 0]
+    cs = [c for c in clients() if not is_jarvis(c.get("class"), c.get("title")) and c.get("size", [0, 0])[0] > 0]
     cs.sort(key=lambda c: c.get("focusHistoryID", 999))
     return cs
 
 
 def front_client():
     a = hypr("activewindow") or {}
-    if a and not is_roamies(a.get("class"), a.get("title")):
+    if a and not is_jarvis(a.get("class"), a.get("title")):
         return a
     for c in visible_clients():
         return c
     return None
 
 
-# Apps Roamies may point at but never click or type in. Typing into a terminal would run commands past every
+# Apps JARVIS may point at but never click or type in. Typing into a terminal would run commands past every
 # check, and the others hold passwords or can change the whole desktop. Kept in step with hands-win and hands/main.swift.
 HANDS_OFF = {
     # terminals and consoles
@@ -1671,7 +1671,7 @@ UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
 class UinputMouse:
     """A virtual relative mouse (EV_REL plus the three buttons), created for one gesture and destroyed after."""
 
-    def __init__(self, name="Roamies virtual mouse"):
+    def __init__(self, name="JARVIS virtual mouse"):
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_KEY)
         fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_REL)
@@ -1775,7 +1775,7 @@ TYPE_TEST_TEXT = ("Hello, World! This is a long typing test: 1234567890.\n\n"
 def cmd_selftest_type():
     """Type the same long string into a Wayland terminal and an XWayland terminal, then compare the files."""
     results = []
-    work = tempfile.mkdtemp(prefix="roamies-type-")  # private to this user, unlike a fixed name in /tmp
+    work = tempfile.mkdtemp(prefix="jarvis-type-")  # private to this user, unlike a fixed name in /tmp
     for label, x11 in (("wayland", False), ("xwayland", True)):
         title = "TypeSelf" + label
         target = os.path.join(work, f"{label}.txt")

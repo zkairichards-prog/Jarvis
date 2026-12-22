@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const ink = read('../../../roamies/ink.js'), sidekick = read('../sidekick.mjs'), panel = read('../../../panel/panel.js');
+const ink = read('../../../jarvis/ink.js'), sidekick = read('../sidekick.mjs'), panel = read('../../../panel/panel.js');
 
 assert.match(ink, /this\.rows\.filter\(\(r\) => r\.more\)\.map\(\(r\) => \(\{ rect: \[cx, cy \+ r\.y, REM_W, r\.h\], kind: 'more'/, 'the "+N more" row takes clicks');
 assert.ok(ink.indexOf("kind: 'more'") < ink.indexOf("kind: 'card', part: REM_PART"), 'before the card body, which would drag it instead');

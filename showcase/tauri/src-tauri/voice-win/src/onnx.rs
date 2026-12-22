@@ -27,7 +27,7 @@ pub fn environment() -> Result<Environment, String> {
     let path = PATH.get().cloned().unwrap_or_else(|| PathBuf::from(LIB));
     // A relative path is looked for beside this helper first (ort's own rule).
     let builder = ort::init_from(&path).map_err(|e| format!("ONNX Runtime didn't load: {e}"))?;
-    builder.with_name("roamies-voice").build().map_err(|e| e.to_string())
+    builder.with_name("jarvis-voice").build().map_err(|e| e.to_string())
 }
 
 /// --test-ort: load ONNX Runtime and multiply two matrices with it, without the speech model. CI runs it on CPUs

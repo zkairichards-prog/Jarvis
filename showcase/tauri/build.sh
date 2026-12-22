@@ -1,12 +1,12 @@
 #!/bin/bash
 # Syncs the shared web files into dist/, then bundles with the Tauri CLI.
-# ./build.sh        release bundle (Roamies.app on macOS, the installer on Windows, .AppImage/.deb/.rpm on Linux)
+# ./build.sh        release bundle (JARVIS.app on macOS, the installer on Windows, .AppImage/.deb/.rpm on Linux)
 # ./build.sh dev    debug binary only, faster
 set -euo pipefail
 cd "$(dirname "$0")"
 rm -rf dist && mkdir -p dist
 cp ../desktop.html dist/
-cp -R ../roamies ../onboarding ../panel dist/
+cp -R ../jarvis ../onboarding ../panel dist/
 ../tauri/sidecar/bundle.sh
 # Ship a Node.js runtime with the app, for the target being built (--target <triple>, else this machine).
 TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
@@ -28,19 +28,19 @@ case "$TRIPLE" in
     for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do cp "$sys32/$dll" src-tauri/vcruntime/; done
     for h in voice hands; do
       cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml" --target "$TRIPLE"
-      cp "src-tauri/$h-win/target/$TRIPLE/release/roamies-$h.exe" "src-tauri/binaries/roamies-$h-$TRIPLE.exe"
+      cp "src-tauri/$h-win/target/$TRIPLE/release/jarvis-$h.exe" "src-tauri/binaries/jarvis-$h-$TRIPLE.exe"
     done ;;
   *-linux-*)
     mkdir -p src-tauri/binaries
     cargo build --release --locked --manifest-path src-tauri/voice-win/Cargo.toml --target "$TRIPLE"
-    cp "src-tauri/voice-win/target/$TRIPLE/release/roamies-voice" "src-tauri/binaries/roamies-voice-$TRIPLE"
+    cp "src-tauri/voice-win/target/$TRIPLE/release/jarvis-voice" "src-tauri/binaries/jarvis-voice-$TRIPLE"
     # The hands helper is a Python script (hands-linux/README.md says what it needs). Tauri bundles it as an
     # external binary, and in dev it goes beside the debug app, which is where the app looks for it.
-    install -m 755 src-tauri/hands-linux/roamies-hands "src-tauri/binaries/roamies-hands-$TRIPLE"
+    install -m 755 src-tauri/hands-linux/jarvis-hands "src-tauri/binaries/jarvis-hands-$TRIPLE"
     if [ "$MODE" = dev ]; then
       DEV="src-tauri/target/debug"; [ -n "$TARGET" ] && DEV="src-tauri/target/$TARGET/debug"
       mkdir -p "$DEV"
-      install -m 755 src-tauri/hands-linux/roamies-hands "$DEV/roamies-hands"
+      install -m 755 src-tauri/hands-linux/jarvis-hands "$DEV/jarvis-hands"
     fi ;;
 esac
 cd src-tauri
@@ -56,9 +56,9 @@ fi
 case "$TRIPLE" in
   *-linux-*)
     if [ "$MODE" = dev ]; then
-      cargo build --locked ${TARGET:+--target "$TARGET"} --bin roamies-overlay
+      cargo build --locked ${TARGET:+--target "$TARGET"} --bin jarvis-overlay
     else
-      cargo build --release --locked ${TARGET:+--target "$TARGET"} --bin roamies-overlay
+      cargo build --release --locked ${TARGET:+--target "$TARGET"} --bin jarvis-overlay
     fi ;;
 esac
 # ./build.sh release --target <triple> builds for one target (used by the release workflow).
