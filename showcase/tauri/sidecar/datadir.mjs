@@ -9,18 +9,20 @@ const SKIP = (name) => name === '.DS_Store' || name.endsWith('.tmp') || name ===
 const TMP = /^\.Data-(\d+)\.tmp$/;
 
 export const baseDir = (env = process.env) =>
-  env.JARVIS_DATA_DIR || env.JARVISS_DATA_DIR || (
-    env.APPDATA ? env.APPDATA
+  env.JARVIS_DATA_DIR || env.ROAMIES_DATA_DIR || (
+    env.JARVIS_TEST && env.HOME && process.platform === 'win32' ? env.HOME
+      : env.APPDATA ? env.APPDATA
       : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
       : process.platform === 'linux' ? path.join(os.homedir(), '.local', 'share')
       : os.homedir()
   );
 export const jarvisDir = (env = process.env) => path.join(baseDir(env), 'JARVIS');
 // Temporary compatibility export for modules that have not yet switched to JARVIS_DIR.
-export const jarvissDir = jarvisDir;
+export const roamiesDir = jarvisDir;
 
 export const oldBase = (env = process.env) =>
-  env.JARVIS_DATA_DIR || env.JARVISS_DATA_DIR || path.join(os.homedir(), '.gg');
+  env.JARVIS_DATA_DIR || env.ROAMIES_DATA_DIR ||
+  (env.JARVIS_TEST && env.HOME && process.platform === 'win32' ? path.join(env.HOME, '.gg') : path.join(os.homedir(), '.gg'));
 
 /** Every path, new and old: `base` holds JARVIS/, while legacy paths keep historical data untouched. */
 export function layout(base, old) {
@@ -134,7 +136,7 @@ const cache = new Map();
 /** Paths for the current home (or JARVIS_DATA_DIR), migrating on first use; resolved once per folder. */
 export function dataPaths(env = process.env) {
   const base = baseDir(env);
-  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!(env.JARVIS_AGENT || env.JARVISS_AGENT) }));
+  if (!cache.has(base)) cache.set(base, migrateData({ base, old: oldBase(env), agent: !!(env.JARVIS_AGENT || env.ROAMIES_AGENT) }));
   return cache.get(base);
 }
 

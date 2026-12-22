@@ -1,6 +1,6 @@
 # Linux hands helper
 
-`jarviss-hands` is the Linux implementation of the hands helper. It speaks the same
+`jarvis-hands` is the Linux implementation of the hands helper. It speaks the same
 command language as `hands/main.swift` and `hands-win/`, and adds the Linux window
 and pointer commands used by `window_control`, `pointer_drag` and `desktop_snapshot`.
 
@@ -30,10 +30,10 @@ sudo usermod -aG input "$USER"   # then log out and back in, for pointer_drag
 
 ## How the app uses it
 
-`build.sh` copies the script to `src-tauri/binaries/jarviss-hands-<triple>` on Linux and
+`build.sh` copies the script to `src-tauri/binaries/jarvis-hands-<triple>` on Linux and
 Tauri bundles it as an external binary. In dev it is also copied beside the debug app.
 The app finds it next to its own executable and passes the path to the sidecar as
-`JARVISS_HANDS`.
+`JARVIS_HANDS`.
 
 The sidecar keeps its own safety checks: risky clicks still ask first, commands still go
 through the command classifier, and `run_command` refuses `hyprctl` so window changes go
@@ -42,11 +42,11 @@ through `window_control` and are visible to the user.
 ## Checks
 
 ```bash
-./jarviss-hands trusted
-./jarviss-hands windows
-./jarviss-hands wm '{"action":"monitors"}'
-./jarviss-hands selftest-type
-./jarviss-hands selftest-drag   # needs /dev/uinput
+./jarvis-hands trusted
+./jarvis-hands windows
+./jarvis-hands wm '{"action":"monitors"}'
+./jarvis-hands selftest-type
+./jarvis-hands selftest-drag   # needs /dev/uinput
 ```
 
 The commands print one JSON object on stdout. Live progress lines start with `@` on
