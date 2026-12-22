@@ -62,7 +62,7 @@ jobs:
       - name: Verify installer contents
         shell: pwsh
         run: |
-          $setup = Get-ChildItem "showcase/tauri/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe" |
+          $setup = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe" |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
           if (-not $setup) { throw "No JARVIS NSIS installer was produced" }
@@ -73,5 +73,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-windows-x64-installer
-          path: showcase/tauri/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
